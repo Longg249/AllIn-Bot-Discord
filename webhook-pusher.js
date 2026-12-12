@@ -155,10 +155,117 @@ async function fetchCrypto() {
   }
 }
 
-// ─── Xăng dầu (Nguồn dự phòng) ───
+// ─── Xăng dầu (API chính thức Petrolimex + dự phòng WebGia) ───
+const PETROLIMEX_QUERY = Buffer.from(JSON.stringify({
+  FilterBy: {
+    And: [
+      { SystemID: { Equals: '6783dc1271ff449e95b74a9520964169' } },
+      { RepositoryID: { Equals: 'a95451e23b474fe5886bfb7cf843f53c' } },
+      { RepositoryEntityID: { Equals: '3801378fe1e045b1afa10de7c5776124' } },
+      { Status: { Equals: 'Published' } },
+    ],
+  },
+  SortBy: { LastModified: 'Descending' },
+  Pagination: { TotalRecords: -1, TotalPages: 0, PageSize: 0, PageNumber: 0 },
+})).toString('base64url');
+
+const PETROLIMEX_API_URL = `https://portals.petrolimex.com.vn/~apis/portals/cms.item/search?x-request=${encodeURIComponent(PETROLIMEX_QUERY)}`;
+
+function formatVnd(price) {
+  return `${Math.round(Number(price)).toLocaleString('vi-VN')}đ`;
+}
+
+function formatFuelMessage(items, updatedDate) {
+  const lines = items.map(item => {
+    const z1 = typeof item.zone1 === 'number' ? formatVnd(item.zone1) : `${item.zone1}đ`;
+    const z2 = item.zone2
+      ? ` *(V2: ${typeof item.zone2 === 'number' ? formatVnd(item.zone2) : `${item.zone2}đ`})*`
+      : '';
+    return `🔹 ${item.name}: \`${z1}\`${z2}`;
+  });
+  const dateSuffix = updatedDate ? ` — *Kỳ ${updatedDate}*` : '';
+  return `⛽ **GIÁ XĂNG DẦU (Petrolimex)**${dateSuffix}\n---\n${lines.join('\n')}`;
+}
+
+async function fetchFuelFromPetrolimex() {
+  const res = await http.get(PETROLIMEX_API_URL, {
+    timeout: 8000,
+    headers: {
+      'User-Agent': RSS_HEADERS['User-Agent'],
+      Origin: 'https://www.petrolimex.com.vn',
+      Referer: 'https://www.petrolimex.com.vn/',
+    },
+  });
+  const objects = res.data?.Objects;
+  if (!Array.isArray(objects) || objects.length === 0) {
+    throw new Error('Petrolimex trả về danh sách trống');
+  }
+
+  const items = objects
+    .filter(o => o?.Title && Number(o.Zone1Price) > 0)
+    .map(o => ({
+      name: String(o.Title).trim(),
+      zone1: Number(o.Zone1Price),
+      zone2: Number(o.Zone2Price) || null,
+      order: Number(o.DIsplayOrder ?? o.OrderIndex ?? 999),
+      modified: o.LastModified ? new Date(o.LastModified) : null,
+    }))
+    .sort((a, b) => a.order - b.order);
+
+  if (items.length === 0) throw new Error('Không đọc được giá từ Petrolimex');
+
+  const latestMod = items
+    .map(i => i.modified)
+    .filter(d => d && !isNaN(d.getTime()))
+    .sort((a, b) => b - a)[0];
+  const updatedDate = latestMod
+    ? latestMod.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+    : '';
+
+  return formatFuelMessage(items, updatedDate);
+}
+
+async function fetchFuelFromWebGia() {
+  const res = await http.get('https://webgia.com/gia-xang-dau/petrolimex/', {
+    timeout: 8000,
+    responseType: 'text',
+    headers: { 'User-Agent': RSS_HEADERS['User-Agent'] },
+  });
+  const tbodyMatch = String(res.data || '').match(/<tbody>([\s\S]*?)<\/tbody>/i);
+  if (!tbodyMatch) throw new Error('Không tìm thấy bảng giá WebGia');
+
+  const items = [];
+  const rowRegex = /<tr>\s*<th[^>]*>([\s\S]*?)<\/th>\s*<td[^>]*>([\d.,]+)<\/td>\s*<td[^>]*>([\d.,]+)<\/td>/gi;
+  let match;
+  while ((match = rowRegex.exec(tbodyMatch[1])) !== null) {
+    const name = match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const zone1 = parseInt(match[2].replace(/\D/g, ''), 10);
+    const zone2 = parseInt(match[3].replace(/\D/g, ''), 10);
+    if (name && zone1 > 0) {
+      items.push({ name, zone1, zone2: zone2 > 0 ? zone2 : null });
+    }
+  }
+  if (items.length === 0) throw new Error('Bảng giá WebGia trống');
+  return formatFuelMessage(items);
+}
+
 async function fetchFuel() {
-  // api.vapi.vn bị lỗi nên dùng text mặc định hoặc giá giả định nếu cần
-  return `⛽ **GIÁ XĂNG DẦU (Petrolimex)**\n---\n🔹 Xăng RON 95-III: \`20.510đ\`\n🔹 Xăng E5 RON 92: \`19.450đ\`\n🔹 Dầu Diesel: \`18.570đ\``;
+  try {
+    console.log('📡 Đang lấy giá xăng dầu Petrolimex...');
+    const msg = await fetchFuelFromPetrolimex();
+    console.log('✅ Đã lấy giá xăng dầu Petrolimex thành công.');
+    return msg;
+  } catch (e) {
+    console.error('⚠️ Lỗi API Petrolimex (' + e.message + '), thử nguồn dự phòng WebGia...');
+    try {
+      const fallbackMsg = await fetchFuelFromWebGia();
+      console.log('✅ Đã lấy giá xăng dầu từ nguồn dự phòng WebGia.');
+      return fallbackMsg;
+    } catch (e2) {
+      console.error('⚠️ Lỗi nguồn dự phòng WebGia: ' + e2.message);
+      return null;
+    }
+  }
 }
 
 // ─── Push webhook ───
