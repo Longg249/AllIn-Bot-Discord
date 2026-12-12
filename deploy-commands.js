@@ -6,8 +6,8 @@ const commands = [
     .setName('noitu')
     .setDescription('Bat dau tro choi Noi Tu'),
   new SlashCommandBuilder()
-    .setName('taixiu')
-    .setDescription('Bat dau tro choi Tai Xiu'),
+    .setName('tiuxai')
+    .setDescription('Bat dau tro choi Tiu Xai'),
   new SlashCommandBuilder()
     .setName('slot')
     .setDescription('May quay trai cay (Slot Machine)')
@@ -20,17 +20,17 @@ const commands = [
     .setDescription('Dung tro choi hien tai'),
   new SlashCommandBuilder()
     .setName('over')
-    .setDescription('Dat Tai (Tai Xiu)')
+    .setDescription('Chon Tiu (Tiu Xai)')
     .addIntegerOption(option =>
       option.setName('amount')
-        .setDescription('So tien cuoc')
+        .setDescription('So diem tham gia')
         .setRequired(true)),
   new SlashCommandBuilder()
     .setName('under')
-    .setDescription('Dat Xiu (Tai Xiu)')
+    .setDescription('Chon Xai (Tiu Xai)')
     .addIntegerOption(option =>
       option.setName('amount')
-        .setDescription('So tien cuoc')
+        .setDescription('So diem tham gia')
         .setRequired(true)),
 
   new SlashCommandBuilder()

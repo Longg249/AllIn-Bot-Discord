@@ -44,11 +44,11 @@ function getBetButtons() {
       .addComponents(
         new ButtonBuilder()
           .setCustomId(`over-under_over_${amount}`)
-          .setLabel(`🎲 Tài ${amount.toLocaleString()}`)
+          .setLabel(`🎲 Tìu ${amount.toLocaleString()}`)
           .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
           .setCustomId(`over-under_under_${amount}`)
-          .setLabel(`🎲 Xỉu ${amount.toLocaleString()}`)
+          .setLabel(`🎲 Xải ${amount.toLocaleString()}`)
           .setStyle(ButtonStyle.Danger),
       )
   );
@@ -145,7 +145,7 @@ module.exports = {
 
     const state = await getGameState(channelId);
     if (!state || !state.is_active || state.game_type !== 'over-under') {
-      await interaction.reply({ content: '❌ Không có game Tài Xỉu nào đang hoạt động ở kênh này.', ephemeral: true });
+      await interaction.reply({ content: '❌ Không có game Tìu Xải nào đang hoạt động ở kênh này.', ephemeral: true });
       return;
     }
 

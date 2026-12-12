@@ -76,6 +76,7 @@ const slashHandler = async (interaction, { clearTimer }) => {
         await handleStart(interaction, 'noitu', { clearTimer });
         break;
 
+      case 'tiuxai':
       case 'taixiu':
         await handleStart(interaction, 'over-under', { clearTimer });
         break;
@@ -140,12 +141,12 @@ const slashHandler = async (interaction, { clearTimer }) => {
         break;
 
       case 'over':
-        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.'))) return;
+        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tìu Xải chỉ sử dụng được trong kênh chuyên dụng.'))) return;
         await overUnderGame.handleSlashBet(interaction, '!over');
         break;
 
       case 'under':
-        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.'))) return;
+        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tìu Xải chỉ sử dụng được trong kênh chuyên dụng.'))) return;
         await overUnderGame.handleSlashBet(interaction, '!under');
         break;
 
@@ -204,7 +205,7 @@ async function handleHelp(interaction) {
     `📖 **DANH SÁCH LỆNH CỦA BOT**\n\n` +
     `🎮 **Trò Chơi:**\n` +
     `- \`/noitu\`: Bắt đầu chơi Nối Từ.\n` +
-    `- \`/taixiu\`: Bắt đầu chơi Tài Xỉu.\n` +
+    `- \`/tiuxai\`: Bắt đầu chơi Tìu Xải.\n` +
     `- \`/slot <cược>\`: Quay máy Slot Machine.\n` +
     `- \`/stop\`: Dừng trò chơi hiện tại.\n\n` +
     `💰 **Kinh Tế & Cá Nhân:**\n` +
@@ -252,19 +253,19 @@ async function handleStart(interaction, gameType, { clearTimer }) {
     await startGame(interaction.channelId, 'noitu');
     clearTimer(interaction.channelId);
     await interaction.reply('🎮 Trò chơi Nối Từ đã bắt đầu! Hãy nhập từ đầu tiên.');
-  } else if (gameType === 'over-under' || gameType === 'taixiu') {
-    if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Trò chơi Tài Xỉu chỉ được phép chơi trong kênh chuyên dụng.'))) return;
+  } else if (gameType === 'over-under' || gameType === 'tiuxai' || gameType === 'taixiu') {
+    if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Trò chơi Tìu Xải chỉ được phép chơi trong kênh chuyên dụng.'))) return;
     await startGame(interaction.channelId, 'over-under');
     clearTimer(interaction.channelId);
     const disclaimer =
-      `💰 **Bắt đầu cá cược, chúc ông chủ may mắn!**\n\n` +
+      `🎲 **Bắt đầu chơi Tìu Xải giải trí, chúc bạn may mắn!**\n\n` +
       `⚠️ **TUYÊN BỐ MIỄN TRỪ TRÁCH NHIỆM (DISCLAIMER):**\n` +
       `1. Trò chơi chỉ mang tính chất **giải trí thuần túy** trên nền tảng Discord.\n` +
-      `2. Tiền trong game (${CURRENCY_NAME}) là **tiền ảo**, không có giá trị quy đổi thành tiền thật, thẻ cào, hay bất kỳ hiện vật nào có giá trị.\n` +
-      `3. Hệ thống **không cổ xúy, không tổ chức cờ bạc** trái phép.\n` +
+      `2. Điểm trong game (${CURRENCY_NAME}) là **điểm ảo**, không có giá trị quy đổi thành tiền thật, thẻ cào, hay bất kỳ hiện vật nào có giá trị.\n` +
+      `3. Hệ thống **không cổ xúy, không tổ chức** bất kỳ hoạt động đổi thưởng thật nào.\n` +
       `4. Người chơi tự chịu trách nhiệm về hành vi. Hãy chơi game văn minh.\n\n` +
-      `🎮 **Cách chơi:** Gõ \`/over <số điểm>\` hoặc \`/under <số điểm>\` để đặt cược.\n` +
-      `🖲️ Hoặc bấm nút bên dưới để đặt nhanh.`;
+      `🎮 **Cách chơi:** Gõ \`/over <số điểm>\` hoặc \`/under <số điểm>\` để chọn.\n` +
+      `🖲️ Hoặc bấm nút bên dưới để chọn nhanh.`;
     await interaction.reply({ content: disclaimer, components: overUnderGame.getBetButtons() });
   } else {
     await interaction.reply({ content: '❌ Trò chơi không hợp lệ.', ephemeral: true });

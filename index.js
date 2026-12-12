@@ -183,7 +183,7 @@ client.once(Events.ClientReady, async c => {
       const channel = await client.channels.fetch(channelId);
       if (channel) {
         await channel.send({
-          content: 'Kenh chuyen dung Tai Xiu da san sang!\n/over <so diem> hoac /under <so diem> de dat cuoc.',
+          content: 'Kenh chuyen dung Tiu Xai da san sang!\n/over <so diem> hoac /under <so diem> de tham gia.',
           components: ouButtons
         });
       }
@@ -347,7 +347,7 @@ client.on(Events.MessageCreate, async message => {
       `**DANH SACH LENH CUA BOT**\n\n` +
       `**Tro Choi:**\n` +
       `/noitu: Noi Tu.\n` +
-      `/taixiu: Tai Xiu.\n` +
+      `/tiuxai: Tiu Xai.\n` +
       `/slot <cuoc>: Quay Slot Machine.\n` +
       `/stop: Dung tro choi.\n\n` +
       `**Kinh Te & Ca Nhan:**\n` +
@@ -387,7 +387,7 @@ client.on(Events.MessageCreate, async message => {
   if (state.game_type === 'over-under') {
     if (command === '!over' || command === '!under') {
       if (!CHANNELS.OU_DEDICATED.includes(message.channel.id)) {
-        message.reply('Lenh Tai Xiu chi su dung duoc trong kenh chuyen dung.');
+        message.reply('Lenh Tiu Xai chi su dung duoc trong kenh chuyen dung.');
         return;
       }
       await overUnderGame.handleMessage(message, state, command, args);
