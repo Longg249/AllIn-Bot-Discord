@@ -6,7 +6,7 @@ const fishingGame = require('./games/fishing');
 const ai = require('./ai');
 const lookup = require('./lookup');
 const reminders = require('./reminders');
-const { CHANNELS } = require('./config');
+const { CHANNELS, formatDateTime } = require('./config');
 const { fetchNews, buildNewsPayload } = require('../webhook-pusher');
 
 const slotGame = require('./games/slot');
@@ -56,7 +56,7 @@ async function handleFinanceData(interaction, commandName) {
     await interaction.editReply(`⏳ Chưa có dữ liệu ${cfg.label}. Hãy đợi webhook cập nhật.`);
     return;
   }
-  await interaction.editReply(truncate(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`));
+  await interaction.editReply(truncate(`${content}${change}\n⏰ *Cập nhật: ${formatDateTime(updatedAt)}*`));
 }
 
 const slashHandler = async (interaction, { clearTimer }) => {

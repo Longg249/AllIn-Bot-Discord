@@ -1,3 +1,5 @@
+process.env.TZ = process.env.BOT_TIMEZONE || 'Asia/Ho_Chi_Minh';
+
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled Rejection:', reason);
 });
@@ -74,7 +76,7 @@ const overUnderGame = require('./src/games/overUnder');
 const dataStore = require('./src/data-store');
 const reminders = require('./src/reminders');
 const { autoConfigWebhook } = require('./src/github-config');
-const { CHANNELS, TURN_TIME_MS } = require('./src/config');
+const { CHANNELS, TURN_TIME_MS, formatDateTime } = require('./src/config');
 const { pushAll } = require('./webhook-pusher');
 const { commands, deployCommands } = require('./deploy-commands');
 
@@ -162,7 +164,7 @@ client.once(Events.ClientReady, async c => {
         latest = data.updatedAt.getTime();
       }
     }
-    console.log(`[Webhook] Last update: ${latest > 0 ? new Date(latest).toLocaleString('vi-VN') : 'Never'}`);
+    console.log(`[Webhook] Last update: ${latest > 0 ? formatDateTime(latest) : 'Never'}`);
   }
 
   if (typeof deployCommands === 'function') {

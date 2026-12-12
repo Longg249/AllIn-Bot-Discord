@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { onCleanup } = require('./restart');
+const { formatDateTime } = require('./config');
 
 const logDir = path.join(__dirname, '../logs');
 if (!fs.existsSync(logDir)) {
@@ -18,11 +19,11 @@ onCleanup(() => new Promise((resolve) => {
 }));
 
 function logUpdate(message) {
-  const timestamp = new Date().toLocaleString('vi-VN');
+  const timestamp = formatDateTime();
   if (!stream.destroyed && stream.writable) {
     stream.write(`[${timestamp}] ${message}\n`);
   }
-  console.log(message);
+  console.log(`[${timestamp}] ${message}`);
 }
 
 module.exports = { logUpdate };

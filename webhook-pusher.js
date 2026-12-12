@@ -1,9 +1,11 @@
+process.env.TZ = process.env.BOT_TIMEZONE || 'Asia/Ho_Chi_Minh';
+
 const axios = require('axios');
 const axiosRetry = require('axios-retry');
 const Parser = require('rss-parser');
 const { EmbedBuilder } = require('discord.js');
 require('dotenv').config();
-const { CHANNELS } = require('./src/config');
+const { CHANNELS, formatDateTime, formatDate } = require('./src/config');
 
 const parser = new Parser({
   customFields: {
@@ -158,7 +160,7 @@ function buildNewsPayload(items, opts = {}) {
   });
 
   const header = opts.updatedAt
-    ? `📰 **TIN TỨC MỚI CẬP NHẬT** — ⏰ *${opts.updatedAt.toLocaleString('vi-VN')}*`
+    ? `📰 **TIN TỨC MỚI CẬP NHẬT** — ⏰ *${formatDateTime(opts.updatedAt)}*`
     : '📰 **TIN TỨC MỚI CẬP NHẬT**';
 
   return { content: header, embeds };
@@ -323,9 +325,7 @@ async function fetchFuelFromPetrolimex() {
     .map(i => i.modified)
     .filter(d => d && !isNaN(d.getTime()))
     .sort((a, b) => b - a)[0];
-  const updatedDate = latestMod
-    ? latestMod.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
-    : '';
+  const updatedDate = latestMod ? formatDate(latestMod) : '';
 
   return formatFuelMessage(items, updatedDate);
 }
@@ -388,7 +388,7 @@ async function push(endpoint, body) {
 }
 
 async function pushAll() {
-  console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${new Date().toLocaleString('vi-VN')}`);
+  console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${formatDateTime()}`);
 
   const [news, exchange, crypto, fuel] = await Promise.all([
     fetchNews(),

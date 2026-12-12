@@ -10,6 +10,26 @@ const CHANNELS = {
 
 const GUILD_ID = '1512793735193231361';
 const REGION = 'vi-VN';
+const TIMEZONE = process.env.BOT_TIMEZONE || 'Asia/Ho_Chi_Minh';
 const TURN_TIME_MS = 15000;
 
-module.exports = { CHANNELS, GUILD_ID, REGION, TURN_TIME_MS, SCAVENGE_CATEGORY: CHANNELS.OU_DEDICATED[0] };
+function formatDateTime(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  return d.toLocaleString(REGION, { timeZone: TIMEZONE });
+}
+
+function formatDate(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  return d.toLocaleDateString(REGION, { timeZone: TIMEZONE });
+}
+
+module.exports = {
+  CHANNELS,
+  GUILD_ID,
+  REGION,
+  TIMEZONE,
+  TURN_TIME_MS,
+  SCAVENGE_CATEGORY: CHANNELS.OU_DEDICATED[0],
+  formatDateTime,
+  formatDate,
+};
