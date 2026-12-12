@@ -4,6 +4,7 @@ const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
 const { getNewsSubscriptions } = require('./database');
 const { CHANNELS } = require('./config');
+const { buildNewsPayload } = require('../webhook-pusher');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -140,42 +141,35 @@ async function sendToChannel(client, channelId, content) {
 
 async function handleNewsWebhook(client, data) {
   const { channel, items, content } = data;
-  let msg = '';
+  let payload;
 
   if (items && Array.isArray(items) && items.length > 0) {
     dataStore.setNews(items);
-    if (content) {
-      msg = content;
+    const built = buildNewsPayload(items);
+    if (built.embeds.length > 0) {
+      payload = built;
+    } else if (content) {
+      payload = content.length > 1950 ? content.slice(0, 1950) + '...' : content;
     } else {
-      msg = '📰 **TIN TỨC MỚI NHẤT**\n\n';
-      items.forEach((item, i) => {
-        const title = String(item.title || '').replace(/\s+/g, ' ').replace(/\[/g, '(').replace(/\]/g, ')').trim();
-        msg += `${i + 1}. [${title}](<${item.link}>)`;
-        if (item.source) msg += ` — *${item.source}*`;
-        msg += '\n';
-      });
+      throw new Error('No valid news items');
     }
   } else if (content) {
-    msg = content;
+    payload = content.length > 1950 ? content.slice(0, 1950) + '...' : content;
     dataStore.setNews([{ title: 'Cập nhật tin tức', link: '#' }]);
   } else {
     throw new Error('Need items[] or content string');
   }
 
-  if (msg.length > 1950) {
-    msg = msg.slice(0, 1950) + '...';
-  }
-
   let sent = 0;
   try {
     if (channel) {
-      await sendToChannel(client, channel, msg);
+      await sendToChannel(client, channel, payload);
       sent = 1;
     } else {
       const subs = await getNewsSubscriptions();
       for (const sub of subs) {
         try {
-          await sendToChannel(client, sub.channel_id, msg);
+          await sendToChannel(client, sub.channel_id, payload);
           sent++;
         } catch (e) {
           console.error(`News webhook: failed to send to ${sub.channel_id}:`, e.message);

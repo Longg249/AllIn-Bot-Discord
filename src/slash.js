@@ -7,7 +7,7 @@ const ai = require('./ai');
 const lookup = require('./lookup');
 const reminders = require('./reminders');
 const { CHANNELS } = require('./config');
-const { fetchNews, formatNewsMessage } = require('../webhook-pusher');
+const { fetchNews, buildNewsPayload } = require('../webhook-pusher');
 
 const slotGame = require('./games/slot');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
@@ -518,8 +518,8 @@ async function handleNews(interaction) {
     return;
   }
 
-  const msg = `${formatNewsMessage(items)}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`;
-  await interaction.editReply(truncate(msg));
+  const payload = buildNewsPayload(items, { updatedAt });
+  await interaction.editReply(payload);
 }
 
 async function handleScavenge(interaction) {

@@ -1,10 +1,27 @@
 const axios = require('axios');
 const axiosRetry = require('axios-retry');
 const Parser = require('rss-parser');
+const { EmbedBuilder } = require('discord.js');
 require('dotenv').config();
 const { CHANNELS } = require('./src/config');
 
-const parser = new Parser();
+const parser = new Parser({
+  customFields: {
+    item: [
+      ['media:content', 'mediaContent'],
+      ['media:thumbnail', 'mediaThumbnail'],
+    ],
+  },
+});
+
+const SOURCE_COLORS = {
+  'Tuổi Trẻ': 0x0068b7,
+  'Thanh Niên': 0x0098da,
+  'Dân Trí': 0x0d8a4e,
+  'VietNamNet': 0xd9232e,
+  'GenK': 0xff6600,
+  'CafeF': 0x1e4e8c,
+};
 
 const RSS_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -33,12 +50,67 @@ function shuffleInPlace(arr) {
   return arr;
 }
 
-function sanitizeTitle(title) {
-  return String(title || '')
+function sanitizeText(text) {
+  return String(text || '')
+    .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/\[/g, '(')
-    .replace(/\]/g, ')')
     .trim();
+}
+
+function sanitizeTitle(title) {
+  return sanitizeText(title)
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')');
+}
+
+function extractImageUrl(item) {
+  if (item.enclosure?.url && /^https?:\/\//i.test(item.enclosure.url)) {
+    return item.enclosure.url.trim();
+  }
+  const media = item.mediaContent?.$?.url || item.mediaThumbnail?.$?.url;
+  if (media && /^https?:\/\//i.test(media)) return media.trim();
+  const html = item.content || item['content:encoded'] || item.summary || '';
+  const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+  if (match) {
+    const src = match[1].trim();
+    if (/^https?:\/\//i.test(src)) return src;
+    if (src.startsWith('//')) return 'https:' + src;
+  }
+  return null;
+}
+
+function extractSummary(item) {
+  const raw = sanitizeText(item.contentSnippet || item.summary || item.content || '')
+    .replace(/^\([^)]+\)\s*[-–—]\s*/, '');
+  if (!raw) return '';
+  return raw.length > 180 ? raw.slice(0, 177) + '...' : raw;
+}
+
+function parsePubDate(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).replace(/\u202f/g, ' ').trim();
+  // Normalize +07 -> +0700
+  const normalized = cleaned.replace(/([+-]\d{2})$/, '$100');
+  const direct = new Date(normalized);
+  if (!isNaN(direct.getTime())) return direct;
+
+  // Tuoi Tre format: DD/MM/YYYY H:MM:SS AM/PM (VN time)
+  const vnMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (vnMatch) {
+    const day = parseInt(vnMatch[1], 10);
+    const month = parseInt(vnMatch[2], 10) - 1;
+    const year = parseInt(vnMatch[3], 10);
+    let hour = parseInt(vnMatch[4], 10);
+    const minute = parseInt(vnMatch[5], 10);
+    const second = parseInt(vnMatch[6] || '0', 10);
+    const ampm = (vnMatch[7] || '').toUpperCase();
+    if (ampm === 'PM' && hour < 12) hour += 12;
+    if (ampm === 'AM' && hour === 12) hour = 0;
+    const utcMs = Date.UTC(year, month, day, hour - 7, minute, second);
+    const d = new Date(utcMs);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return null;
 }
 
 function rememberLinks(items) {
@@ -60,6 +132,36 @@ function formatNewsMessage(items) {
   });
   const msg = `📰 **TIN TỨC MỚI CẬP NHẬT**\n${lines.join('\n')}`;
   return msg.length > 1950 ? msg.slice(0, 1950) + '...' : msg;
+}
+
+function buildNewsPayload(items, opts = {}) {
+  const list = (items || []).filter(i => i?.title && /^https?:\/\//i.test(i.link || '')).slice(0, 10);
+  const embeds = list.map(item => {
+    const title = sanitizeText(item.title).slice(0, 256);
+    const embed = new EmbedBuilder()
+      .setColor(SOURCE_COLORS[item.source] || 0x2b6cb0)
+      .setTitle(title)
+      .setURL(item.link)
+      .setFooter({ text: item.source || 'Tin tức' });
+
+    if (item.summary) {
+      embed.setDescription(item.summary.slice(0, 220));
+    }
+    if (item.image && /^https?:\/\//i.test(item.image)) {
+      embed.setThumbnail(item.image);
+    }
+    const pubDate = parsePubDate(item.pubDate);
+    if (pubDate) {
+      embed.setTimestamp(pubDate);
+    }
+    return embed;
+  });
+
+  const header = opts.updatedAt
+    ? `📰 **TIN TỨC MỚI CẬP NHẬT** — ⏰ *${opts.updatedAt.toLocaleString('vi-VN')}*`
+    : '📰 **TIN TỨC MỚI CẬP NHẬT**';
+
+  return { content: header, embeds };
 }
 
 // ─── Tin tức (Nguồn RSS hoạt động ổn định) ───
@@ -87,9 +189,12 @@ async function fetchNews(opts = {}) {
       const feed = await parser.parseString(res.data);
       return (feed.items || [])
         .map(item => ({
-          title: sanitizeTitle(item.title),
+          title: sanitizeText(item.title),
           link: (item.link || '').trim(),
           source: source.name,
+          image: extractImageUrl(item),
+          summary: extractSummary(item),
+          pubDate: item.isoDate || item.pubDate || null,
         }))
         .filter(item => item.title && /^https?:\/\//i.test(item.link))
         .slice(0, 5);
@@ -297,7 +402,6 @@ async function pushAll() {
   if (news.length > 0) {
     tasks.push(push('/webhook/news', {
       items: news,
-      content: formatNewsMessage(news),
     }));
   }
 
@@ -332,4 +436,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { pushAll, push, fetchNews, formatNewsMessage, fetchExchangeRate, fetchCrypto, fetchFuel };
+module.exports = { pushAll, push, fetchNews, formatNewsMessage, buildNewsPayload, fetchExchangeRate, fetchCrypto, fetchFuel };
