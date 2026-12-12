@@ -1,9 +1,31 @@
 const http = require('http');
+const crypto = require('crypto');
 const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
+const { getNewsSubscriptions } = require('./database');
 const { CHANNELS } = require('./config');
 
 const MAX_BODY_SIZE = 1024 * 1024;
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseBody(rawBody, contentType) {
+  if (!rawBody) return {};
+  if ((contentType || '').includes('application/x-www-form-urlencoded')) {
+    return Object.fromEntries(new URLSearchParams(rawBody));
+  }
+  return JSON.parse(rawBody);
+}
 
 module.exports = (client) => {
   const PORT = process.env.WEBHOOK_PORT || 3000;
@@ -20,9 +42,9 @@ module.exports = (client) => {
       return;
     }
 
-    const path = req.url.split('?')[0];
+    const reqPath = req.url.split('?')[0];
 
-    if (req.method === 'GET' && path === '/health') {
+    if (req.method === 'GET' && reqPath === '/health') {
       const sources = ['crypto', 'exchange', 'fuel', 'news'];
       const status = {};
       for (const key of sources) {
@@ -34,46 +56,43 @@ module.exports = (client) => {
         };
       }
       status.server = { uptime: process.uptime() };
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(status));
+      sendJson(res, 200, status);
       return;
     }
 
     if (req.method !== 'POST') {
-      res.writeHead(405);
-      res.end(JSON.stringify({ error: 'Only POST allowed' }));
+      sendJson(res, 405, { error: 'Only POST allowed' });
       return;
     }
 
-    const isGithub = path === '/webhook/github';
+    const isGithub = reqPath === '/webhook/github';
 
     if (!isGithub && SECRET) {
       const auth = (req.headers['authorization'] || '').trim();
       const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : auth;
-      if (token !== SECRET) {
+      if (!safeEqual(token, SECRET)) {
         console.warn('Webhook auth failed: token mismatch');
-        res.writeHead(401);
-        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        sendJson(res, 401, { error: 'Unauthorized' });
         return;
       }
     }
 
-    let body = '';
+    const chunks = [];
     let bodySize = 0;
     req.on('data', chunk => {
       bodySize += chunk.length;
       if (bodySize > MAX_BODY_SIZE) {
-        res.writeHead(413);
-        res.end(JSON.stringify({ error: 'Payload too large' }));
+        sendJson(res, 413, { error: 'Payload too large' });
         req.destroy();
         return;
       }
-      body += chunk;
+      chunks.push(chunk);
     });
     req.on('end', async () => {
       if (res.headersSent) return;
       try {
-        const data = JSON.parse(body);
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        const data = parseBody(rawBody, req.headers['content-type']);
         const handlers = {
           '/webhook/github': () => handleGithub(req, client, data),
           '/webhook/news': () => handleNewsWebhook(client, data),
@@ -83,19 +102,16 @@ module.exports = (client) => {
           '/webhook/tygia': () => handleExchangeWebhook(data),
           '/webhook/gold': () => handleGoldWebhook(client, data),
         };
-        const handler = handlers[path];
+        const handler = handlers[reqPath];
         if (handler) {
           const result = await handler();
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(result));
+          sendJson(res, 200, result ?? { ok: true });
         } else {
-          res.writeHead(404);
-          res.end(JSON.stringify({ error: 'Unknown webhook path' }));
+          sendJson(res, 404, { error: 'Unknown webhook path' });
         }
       } catch (err) {
         console.error('Webhook error:', err);
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: err.message }));
+        sendJson(res, 400, { error: err.message });
       }
     });
   });
@@ -128,12 +144,16 @@ async function handleNewsWebhook(client, data) {
 
   if (items && Array.isArray(items) && items.length > 0) {
     dataStore.setNews(items);
-    msg = '**TIN TUC MOI NHAT**\n\n';
-    items.forEach((item, i) => {
-      msg += `${i + 1}. [${item.title}](${item.link})`;
-      if (item.source) msg += ` - *${item.source}*`;
-      msg += '\n';
-    });
+    if (content) {
+      msg = content;
+    } else {
+      msg = '**TIN TUC MOI NHAT**\n\n';
+      items.forEach((item, i) => {
+        msg += `${i + 1}. [${item.title}](${item.link})`;
+        if (item.source) msg += ` - *${item.source}*`;
+        msg += '\n';
+      });
+    }
   } else if (content) {
     msg = content;
     dataStore.setNews([{ title: 'Cap nhat tin tuc', link: '#' }]);
@@ -145,7 +165,6 @@ async function handleNewsWebhook(client, data) {
     if (channel) {
       await sendToChannel(client, channel, msg);
     } else {
-      const { getNewsSubscriptions } = require('./database');
       const subs = await getNewsSubscriptions();
       for (const sub of subs) {
         try {
@@ -159,6 +178,7 @@ async function handleNewsWebhook(client, data) {
     console.error('News webhook error:', err);
     throw err;
   }
+  return { ok: true };
 }
 
 async function handleFinanceWebhook(client, data) {

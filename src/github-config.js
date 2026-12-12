@@ -22,13 +22,15 @@ async function autoConfigWebhook(targetUrl) {
     'X-GitHub-Api-Version': '2022-11-28'
   };
 
+  const requestOpts = { headers, timeout: 10000 };
+
   try {
     // 1. Lấy danh sách Webhooks hiện có
-    const { data: hooks } = await axios.get(`https://api.github.com/repos/${repo}/hooks`, { headers });
+    const { data: hooks } = await axios.get(`https://api.github.com/repos/${repo}/hooks`, requestOpts);
 
     // 2. Tìm Webhook của bot (dựa trên đường dẫn /webhook/github hoặc smee.io)
     // Nếu dùng Smee, URL config trên GitHub sẽ chính là SMEE_URL
-    const botHook = hooks.find(h => h.config.url.includes('/webhook/github') || h.config.url.includes('smee.io'));
+    const botHook = hooks.find(h => h.config?.url?.includes('/webhook/github') || h.config?.url?.includes('smee.io'));
 
     if (botHook) {
       // 3. Nếu tìm thấy, kiểm tra xem URL có khác không
@@ -41,7 +43,7 @@ async function autoConfigWebhook(targetUrl) {
             url: targetUrl,
             content_type: 'json'
           }
-        }, { headers });
+        }, requestOpts);
 
         console.log('✅ [GitHub] Cập nhật Webhook thành công!');
       } else {
@@ -59,7 +61,7 @@ async function autoConfigWebhook(targetUrl) {
           content_type: 'json',
           insecure_ssl: '1'
         }
-      }, { headers });
+      }, requestOpts);
       console.log('✅ [GitHub] Đã tạo Webhook mới thành công!');
     }
   } catch (error) {

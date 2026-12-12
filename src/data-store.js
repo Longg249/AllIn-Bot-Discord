@@ -6,12 +6,27 @@ const store = {
   gold: { content: null, prevContent: null, updatedAt: null },
 };
 
-// Try to extract first price-like number from text ($12,345 / 12.345 / 12345)
+function parseFormattedNumber(raw) {
+  if (!raw) return null;
+  let normalized = raw.trim();
+  // Vietnamese dot thousands format (e.g. 20.510 or 1.234.567)
+  if (/^\d{1,3}(?:\.\d{3})+$/.test(normalized)) {
+    normalized = normalized.replace(/\./g, '');
+  } else {
+    normalized = normalized.replace(/,/g, '');
+  }
+  const num = parseFloat(normalized);
+  return Number.isFinite(num) ? num : null;
+}
+
+// Prefer backtick-wrapped prices (`$95,000`, `25,400đ`, `20.510đ`), fallback to generic price token
 const extractPrice = (text) => {
   if (!text) return null;
-  const m = text.match(/(\d{1,3}(?:,\d{3})*\.?\d*)/);
-  if (!m) return null;
-  return parseFloat(m[1].replace(/,/g, ''));
+  const backtickMatch = text.match(/`\$?(\d[\d.,]*)/);
+  if (backtickMatch) return parseFormattedNumber(backtickMatch[1]);
+  const fallbackMatch = text.match(/(\d{1,3}(?:[,.]\d{3})+(?:\.\d+)?|\d+\.\d+)/);
+  if (!fallbackMatch) return null;
+  return parseFormattedNumber(fallbackMatch[1]);
 };
 
 const formatChange = (current, previous) => {
@@ -19,11 +34,29 @@ const formatChange = (current, previous) => {
   const prevPrice = extractPrice(previous);
   if (curPrice === null || prevPrice === null || prevPrice === 0) return '';
   const diff = curPrice - prevPrice;
+  if (diff === 0) {
+    return `\n⚪ ➖ **0 (0.00%)** so với lần cập nhật trước`;
+  }
   const pct = ((diff / prevPrice) * 100).toFixed(2);
   const arrow = diff > 0 ? '📈' : '📉';
   const color = diff > 0 ? '🟢' : '🔴';
-  return `\n${color} ${arrow} **${diff > 0 ? '+' : ''}${diff.toLocaleString()} (${diff > 0 ? '+' : ''}${pct}%)** so với lần cập nhật trước`;
+  const sign = diff > 0 ? '+' : '';
+  return `\n${color} ${arrow} **${sign}${diff.toLocaleString()} (${sign}${pct}%)** so với lần cập nhật trước`;
 };
+
+function setSeries(key, content) {
+  const old = store[key].content;
+  store[key] = { content, prevContent: old, updatedAt: new Date() };
+}
+
+function getSeries(key) {
+  const data = store[key];
+  return {
+    content: data.content,
+    updatedAt: data.updatedAt,
+    change: formatChange(data.content, data.prevContent),
+  };
+}
 
 module.exports = {
   setNews(data) {
@@ -33,55 +66,15 @@ module.exports = {
     return store.news;
   },
 
-  setCrypto(content) {
-    const old = store.crypto.content;
-    store.crypto = { content, prevContent: old, updatedAt: new Date() };
-  },
-  getCrypto() {
-    const data = store.crypto;
-    return {
-      content: data.content,
-      updatedAt: data.updatedAt,
-      change: formatChange(data.content, data.prevContent),
-    };
-  },
+  setCrypto: (content) => setSeries('crypto', content),
+  getCrypto: () => getSeries('crypto'),
 
-  setExchange(content) {
-    const old = store.exchange.content;
-    store.exchange = { content, prevContent: old, updatedAt: new Date() };
-  },
-  getExchange() {
-    const data = store.exchange;
-    return {
-      content: data.content,
-      updatedAt: data.updatedAt,
-      change: formatChange(data.content, data.prevContent),
-    };
-  },
+  setExchange: (content) => setSeries('exchange', content),
+  getExchange: () => getSeries('exchange'),
 
-  setFuel(content) {
-    const old = store.fuel.content;
-    store.fuel = { content, prevContent: old, updatedAt: new Date() };
-  },
-  getFuel() {
-    const data = store.fuel;
-    return {
-      content: data.content,
-      updatedAt: data.updatedAt,
-      change: formatChange(data.content, data.prevContent),
-    };
-  },
+  setFuel: (content) => setSeries('fuel', content),
+  getFuel: () => getSeries('fuel'),
 
-  setGold(content) {
-    const old = store.gold.content;
-    store.gold = { content, prevContent: old, updatedAt: new Date() };
-  },
-  getGold() {
-    const data = store.gold;
-    return {
-      content: data.content,
-      updatedAt: data.updatedAt,
-      change: formatChange(data.content, data.prevContent),
-    };
-  },
+  setGold: (content) => setSeries('gold', content),
+  getGold: () => getSeries('gold'),
 };

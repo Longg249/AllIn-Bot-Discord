@@ -1,4 +1,5 @@
 const axios = require('axios');
+require('dotenv').config();
 
 const PORT = process.env.WEBHOOK_PORT || 3000;
 

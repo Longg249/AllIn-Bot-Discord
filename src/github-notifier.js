@@ -1,7 +1,10 @@
 const { EmbedBuilder } = require('discord.js');
 const axios = require('axios');
-const { execSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const { logUpdate } = require('./logger');
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Handle GitHub Push Event Webhook
@@ -88,14 +91,12 @@ async function handleGithubPush(client, payload, channelId) {
             timeout: 5000
           }
         );
-        const diffLines = (commitData || '').split('\n');
-        let diffPreview = diffLines
-          .filter(line => line.startsWith('+') || line.startsWith('-'))
-          .filter(line => !line.startsWith('+++') && !line.startsWith('---'))
-          .slice(0, 10)
-          .join('\n');
+        const changedLines = (commitData || '')
+          .split('\n')
+          .filter(line => (line.startsWith('+') || line.startsWith('-')) && !line.startsWith('+++') && !line.startsWith('---'));
+        const diffPreview = changedLines.slice(0, 10).join('\n');
         if (diffPreview) {
-          description += `**Code Changes:**\n\`\`\`diff\n${diffPreview}\n${diffLines.length > 10 ? '...' : ''}\n\`\`\`\n`;
+          description += `**Code Changes:**\n\`\`\`diff\n${diffPreview}\n${changedLines.length > 10 ? '...' : ''}\n\`\`\`\n`;
         }
       } catch (e) {
         logUpdate(`⚠️ [GitHub Notifier] Could not fetch diff: ` + e.message);
@@ -111,12 +112,12 @@ async function handleGithubPush(client, payload, channelId) {
       logUpdate(`✅ [GitHub Notifier] Notification sent successfully.`);
     }
 
-    // 2. Perform Auto-Update and Restart (ONLY if Smee is active)
-    if (process.env.SMEE_URL) {
+    // 2. Perform Auto-Update and Restart (ONLY if Smee is active and push is on main)
+    if (process.env.SMEE_URL && branch === 'main') {
       logUpdate('🔄 [GitHub Notifier] Webhook with Smee detected. Starting update sequence...');
       try {
         logUpdate('⏳ [GitHub Notifier] Executing git pull...');
-        execSync('git pull origin main', { stdio: 'inherit' });
+        await execFileAsync('git', ['pull', 'origin', 'main'], { timeout: 60000 });
         logUpdate('✅ [GitHub Notifier] git pull successful. Waiting 5 seconds before trigger restart...');
         
         await new Promise(resolve => setTimeout(resolve, 5000));
@@ -127,8 +128,8 @@ async function handleGithubPush(client, payload, channelId) {
       } catch (e) {
         logUpdate('❌ [GitHub Notifier] Auto-update/Restart failed: ' + e.message);
       }
-    } else {
-        logUpdate('ℹ️ [GitHub Notifier] Smee not detected. Skipping auto-update via webhook.');
+    } else if (!process.env.SMEE_URL) {
+      logUpdate('ℹ️ [GitHub Notifier] Smee not detected. Skipping auto-update via webhook.');
     }
 
   } catch (error) {

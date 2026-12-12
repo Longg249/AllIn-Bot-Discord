@@ -87,22 +87,16 @@ const RARITY_CONFIG = [
   { id: 'mythic',    name: 'Mythic',      color: 'Đỏ',    emoji: '🔴' },
 ];
 
-const FISH_TIER_VALUE = {
-  trash:     { min: 0,    max: 0 },
-  common:    { min: 100,  max: 700 },
-  uncommon:  { min: 500,  max: 4000 },
-  rare:      { min: 2500, max: 15000 },
-  epic:      { min: 15000,max: 80000 },
-  legendary: { min: 80000,max: 500000 },
-  mythic:    { min: 500000, max: 5000000 },
-};
+const RARITY_MAP = Object.fromEntries(
+  RARITY_CONFIG.map((r, idx) => [r.id, { ...r, idx }])
+);
 
 const ROD_NAMES = Object.keys(FISHING_RODS);
 const BAIT_NAMES = Object.keys(BAIT);
 const SPOT_NAMES = Object.keys(FISHING_SPOTS);
 
 const userFishing = new Map();
-const fishingSessions = new Map();
+const inFlightCasts = new Set();
 
 function initFishing(userId) {
   if (!userFishing.has(userId)) {
@@ -124,25 +118,28 @@ function regenStamina(userId) {
   const data = userFishing.get(userId);
   if (!data) return;
   const now = Date.now();
+  if (data.stamina >= data.maxStamina) {
+    data.lastRegen = now;
+    return;
+  }
   const elapsed = now - data.lastRegen;
   const regen = Math.floor(elapsed / STAMINA_REGEN_MS);
   if (regen > 0) {
     data.stamina = Math.min(data.maxStamina, data.stamina + regen);
-    data.lastRegen = now;
+    data.lastRegen = data.stamina >= data.maxStamina
+      ? now
+      : data.lastRegen + regen * STAMINA_REGEN_MS;
   }
 }
 
 function pickTier(spotTiers, rodMult, baitMult) {
   const totalMult = rodMult * baitMult;
-  const modified = {};
-  for (const [tier, prob] of Object.entries(spotTiers)) {
-    modified[tier] = prob;
-  }
+  const modified = { ...spotTiers };
   if (totalMult > 1) {
     const bonus = (totalMult - 1) * 0.5;
     for (const tier of Object.keys(modified)) {
-      const idx = RARITY_CONFIG.findIndex(r => r.id === tier);
-      if (idx >= 3) {
+      const rarity = RARITY_MAP[tier];
+      if (rarity && rarity.idx >= 3) {
         modified[tier] = Math.min(1, modified[tier] + bonus * 0.1);
       }
     }
@@ -168,7 +165,7 @@ function getRandomFish(tier) {
   const fish = fishes[Math.floor(Math.random() * fishes.length)];
   const [min, max] = fish.value;
   const value = Math.floor(Math.random() * (max - min + 1)) + min;
-  const rarity = RARITY_CONFIG.find(r => r.id === tier);
+  const rarity = RARITY_MAP[tier];
   return {
     name: fish.name,
     emoji: fish.emoji,
@@ -185,6 +182,10 @@ function canCatch(rodCatchRate) {
 }
 
 async function cast(userId, spotId) {
+  if (inFlightCasts.has(userId)) {
+    return { error: '🎣 Bạn đang thả câu, hãy đợi cá cắn câu!' };
+  }
+
   const data = initFishing(userId);
   regenStamina(userId);
 
@@ -195,51 +196,59 @@ async function cast(userId, spotId) {
   const spot = FISHING_SPOTS[spotId];
   if (!spot) return { error: 'Địa điểm không hợp lệ.' };
 
-  const rod = FISHING_RODS[data.rod];
-  const bait = BAIT[data.bait];
+  inFlightCasts.add(userId);
+  try {
+    const rod = FISHING_RODS[data.rod];
+    const bait = BAIT[data.bait];
 
-  data.stamina -= 2;
-  const waitTime = 2000 + Math.random() * 4000;
+    if (data.stamina === data.maxStamina) {
+      data.lastRegen = Date.now();
+    }
+    data.stamina -= 2;
+    const waitTime = 2000 + Math.random() * 4000;
 
-  await new Promise(resolve => setTimeout(resolve, waitTime));
+    await new Promise(resolve => setTimeout(resolve, waitTime));
 
-  const tier = pickTier(spot.tiers, rod.mult, bait.mult);
-  const canCatchIt = canCatch(rod.catchRate);
+    const tier = pickTier(spot.tiers, rod.mult, bait.mult);
+    const canCatchIt = canCatch(rod.catchRate);
 
-  if (!canCatchIt) {
+    if (!canCatchIt) {
+      return {
+        escaped: true,
+        message: `😤 **Cá đã tuột mất!** Cần câu của bạn không đủ tốt để kéo lên.`,
+        stamina: data.stamina,
+        maxStamina: data.maxStamina,
+      };
+    }
+
+    const fish = getRandomFish(tier);
+    if (!fish) {
+      return {
+        escaped: true,
+        message: `😞 Không cắn câu lần này. Hãy thử lại!`,
+        stamina: data.stamina,
+        maxStamina: data.maxStamina,
+      };
+    }
+
+    data.caught.push(fish);
+    data.totalCaught++;
+    data.xp += fish.value > 0 ? Math.ceil(fish.value / 100) : 1;
+
+    const tierEmoji = fish.tier === 'trash' ? '🗑️' : (RARITY_MAP[fish.tier]?.emoji || '⬜');
+    const valueStr = fish.value > 0 ? `💵 \`${fish.value.toLocaleString()} ${CURRENCY_NAME}\`` : '💵 Vô giá trị';
+
     return {
-      escaped: true,
-      message: `😤 **Cá đã tuột mất!** Cần câu của bạn không đủ tốt để kéo lên.`,
+      fish,
+      message: `${fish.emoji} **${fish.name}**\n${tierEmoji} ${fish.rarityName} (${fish.rarityColor}) — ${valueStr}`,
       stamina: data.stamina,
       maxStamina: data.maxStamina,
+      spot: spot.emoji,
+      spotName: spot.name,
     };
+  } finally {
+    inFlightCasts.delete(userId);
   }
-
-  const fish = getRandomFish(tier);
-  if (!fish) {
-    return {
-      escaped: true,
-      message: `😞 Không cắn câu lần này. Hãy thử lại!`,
-      stamina: data.stamina,
-      maxStamina: data.maxStamina,
-    };
-  }
-
-  data.caught.push(fish);
-  data.totalCaught++;
-  data.xp += fish.value > 0 ? Math.ceil(fish.value / 100) : 1;
-
-  const tierEmoji = fish.tier === 'trash' ? '🗑️' : (RARITY_CONFIG.find(r => r.id === fish.tier)?.emoji || '⬜');
-  const valueStr = fish.value > 0 ? `💵 \`${fish.value.toLocaleString()} ${CURRENCY_NAME}\`` : '💵 Vô giá trị';
-
-  return {
-    fish,
-    message: `${fish.emoji} **${fish.name}**\n${tierEmoji} ${fish.rarityName} (${fish.rarityColor}) — ${valueStr}`,
-    stamina: data.stamina,
-    maxStamina: data.maxStamina,
-    spot: spot.emoji,
-    spotName: spot.name,
-  };
 }
 
 function getInventory(userId) {
@@ -249,17 +258,16 @@ function getInventory(userId) {
   return { items: data.caught, total, count: data.caught.length };
 }
 
-async function sellAll(userId) {
+async function sellAll(userId, username) {
   const data = userFishing.get(userId);
   if (!data || data.caught.length === 0) return { error: 'Bạn chưa câu được con cá nào.' };
   const total = data.caught.reduce((sum, f) => sum + f.value, 0);
   const count = data.caught.length;
-  if (total > 0) {
-    const p = await getUserProfile(userId);
-    const username = p?.username || 'Unknown';
-    await addPoints(userId, username, total);
-  }
   data.caught = [];
+  if (total > 0) {
+    const name = username || (await getUserProfile(userId))?.username || 'Unknown';
+    await addPoints(userId, name, total);
+  }
   return { total, count };
 }
 
@@ -273,11 +281,12 @@ function sellOne(userId, index) {
 function getStats(userId) {
   const data = userFishing.get(userId);
   if (!data) return null;
+  regenStamina(userId);
   const rod = FISHING_RODS[data.rod];
   const bait = BAIT[data.bait];
   return {
-    rod: rod,
-    bait: bait,
+    rod,
+    bait,
     stamina: data.stamina,
     maxStamina: data.maxStamina,
     totalCaught: data.totalCaught,
@@ -287,13 +296,13 @@ function getStats(userId) {
   };
 }
 
-function getShop(userId) {
+function getShop() {
   const rods = Object.entries(FISHING_RODS);
   const baits = Object.entries(BAIT);
   return { rods, baits };
 }
 
-async function buyRod(userId, rodId) {
+async function buyRod(userId, rodId, username) {
   const rod = FISHING_RODS[rodId];
   if (!rod) return { error: 'Cần câu không tồn tại.' };
   const data = initFishing(userId);
@@ -306,16 +315,17 @@ async function buyRod(userId, rodId) {
   if (!p || p.points < rod.cost) {
     return { error: `Bạn cần \`${rod.cost.toLocaleString()} ${CURRENCY_NAME}\` để mua ${rod.emoji} ${rod.name}. Bạn có \`${(p?.points || 0).toLocaleString()}\`.` };
   }
-  const username = p?.username || 'Unknown';
-  await addPoints(userId, username, -rod.cost);
+  const name = username || p?.username || 'Unknown';
+  await addPoints(userId, name, -rod.cost);
   data.rod = rodId;
   return { ok: true, rod, cost: rod.cost };
 }
 
-async function buyBait(userId, baitId) {
+async function buyBait(userId, baitId, username) {
   const bait = BAIT[baitId];
   if (!bait) return { error: 'Mồi câu không tồn tại.' };
   const data = initFishing(userId);
+  if (data.bait === baitId) return { error: `Bạn đang dùng ${bait.emoji} ${bait.name} rồi.` };
   if (bait.cost === 0) {
     data.bait = baitId;
     return { ok: true, bait, cost: 0 };
@@ -324,8 +334,8 @@ async function buyBait(userId, baitId) {
   if (!p || p.points < bait.cost) {
     return { error: `Bạn cần \`${bait.cost.toLocaleString()} ${CURRENCY_NAME}\` để mua ${bait.emoji} ${bait.name}. Bạn có \`${(p?.points || 0).toLocaleString()}\`.` };
   }
-  const username = p?.username || 'Unknown';
-  await addPoints(userId, username, -bait.cost);
+  const name = username || p?.username || 'Unknown';
+  await addPoints(userId, name, -bait.cost);
   data.bait = baitId;
   return { ok: true, bait, cost: bait.cost };
 }
@@ -337,7 +347,7 @@ function formatInventory(userId) {
   let msg = `🎒 **GIỎ CÁ**\n━━━━━━━━━━━━━━━\n`;
   let total = 0;
   data.caught.forEach((fish, i) => {
-    const tierEmoji = fish.tier === 'trash' ? '🗑️' : (RARITY_CONFIG.find(r => r.id === fish.tier)?.emoji || '⬜');
+    const tierEmoji = fish.tier === 'trash' ? '🗑️' : (RARITY_MAP[fish.tier]?.emoji || '⬜');
     msg += `${i + 1}. ${fish.emoji} **${fish.name}** ${tierEmoji}\n└ ${fish.rarityName}(${fish.rarityColor}) | 💵 \`${fish.value.toLocaleString()} ${CURRENCY_NAME}\`\n`;
     total += fish.value;
   });
@@ -367,11 +377,16 @@ function formatStats(userId) {
 }
 
 const FISHING_COOLDOWNS = new Map();
+const MAX_COOLDOWN_ENTRIES = 1000;
 
 function hasCooldown(userId) {
+  const now = Date.now();
   const last = FISHING_COOLDOWNS.get(userId);
-  if (last && Date.now() - last < 3000) return true;
-  FISHING_COOLDOWNS.set(userId, Date.now());
+  if (last && now - last < 3000) return true;
+  if (FISHING_COOLDOWNS.size >= MAX_COOLDOWN_ENTRIES) {
+    FISHING_COOLDOWNS.delete(FISHING_COOLDOWNS.keys().next().value);
+  }
+  FISHING_COOLDOWNS.set(userId, now);
   return false;
 }
 

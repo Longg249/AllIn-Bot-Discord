@@ -5,21 +5,27 @@ process.on('unhandledRejection', (reason) => {
 const { execSync } = require('child_process');
 const fs = require('fs');
 
-if (!fs.existsSync('.git')) {
-  try {
-    console.log('[Startup] Initializing Git repository...');
-    execSync('git init && git remote add origin https://github.com/Longg249/AllIn-Bot-Discord.git && git fetch origin main && git reset --hard origin/main', { stdio: 'inherit' });
-    console.log('[Startup] Git initialized.');
-  } catch (e) {
-    console.error('[Startup] Git init failed:', e.message);
-  }
-} else {
-  try {
-    console.log('[Startup] Syncing with GitHub...');
-    execSync('git fetch origin main && git reset --hard origin/main', { stdio: 'inherit' });
-    console.log('[Startup] GitHub sync done.');
-  } catch (e) {
-    console.error('[Startup] GitHub sync failed:', e.message);
+try {
+  require('dotenv').config();
+} catch (_) {}
+
+if (!process.env.SKIP_AUTO_UPDATE) {
+  if (!fs.existsSync('.git')) {
+    try {
+      console.log('[Startup] Initializing Git repository...');
+      execSync('git init && git remote add origin https://github.com/Longg249/AllIn-Bot-Discord.git && git fetch origin main && git reset --hard origin/main', { stdio: 'inherit' });
+      console.log('[Startup] Git initialized.');
+    } catch (e) {
+      console.error('[Startup] Git init failed:', e.message);
+    }
+  } else {
+    try {
+      console.log('[Startup] Syncing with GitHub...');
+      execSync('git fetch origin main && git reset --hard origin/main', { stdio: 'inherit' });
+      console.log('[Startup] GitHub sync done.');
+    } catch (e) {
+      console.error('[Startup] GitHub sync failed:', e.message);
+    }
   }
 }
 
@@ -54,29 +60,26 @@ try {
   }
 }
 
-const { restartBot, onCleanup, gracefulShutdown } = require('./src/restart');
+require('dotenv').config();
 
-module.exports = { restartBot };
-
+const { onCleanup, gracefulShutdown } = require('./src/restart');
 const { Client, GatewayIntentBits, Events } = require('discord.js');
 const {
-  getGameState, startGame, stopGame, getUserProfile, getTopPlayers,
-  deposit, withdraw, takeLoan, payback, claimReward,
-  subscribeNews, unsubscribeNews, getNewsSubscriptions,
-  addPoints, getDFItemCount, CURRENCY_NAME, CURRENCY_ICON
+  getGameState, startGame, stopGame,
+  subscribeNews, CURRENCY_NAME
 } = require('./src/database');
 
 const noituGame = require('./src/games/noitu');
 const overUnderGame = require('./src/games/overUnder');
 const dataStore = require('./src/data-store');
-const ai = require('./src/ai');
-const lookup = require('./src/lookup');
 const reminders = require('./src/reminders');
 const { autoConfigWebhook } = require('./src/github-config');
 const { CHANNELS, TURN_TIME_MS } = require('./src/config');
 const { pushAll } = require('./webhook-pusher');
+const { commands, deployCommands } = require('./deploy-commands');
 
-require('dotenv').config();
+const GAME_CHANNELS = new Set([...CHANNELS.NOITU, ...CHANNELS.OU_DEDICATED]);
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -97,9 +100,10 @@ const clearTimer = (channelId) => {
 const setTimer = (channelId) => {
   clearTimer(channelId);
   turnTimers[channelId] = setTimeout(async () => {
+    delete turnTimers[channelId];
     try {
       const channel = await client.channels.fetch(channelId);
-      if (channel) channel.send(`Het thoi gian! Tro choi da ket thuc.`);
+      if (channel) await channel.send('Het thoi gian! Tro choi da ket thuc.');
       await stopGame(channelId);
     } catch (e) {
       console.error('Timer error:', e.message);
@@ -107,37 +111,36 @@ const setTimer = (channelId) => {
   }, TURN_TIME_MS);
 };
 
-const timers = [];
+const intervals = [];
+const timeouts = [];
 
 function addTimer(fn, ms) {
   const id = setInterval(fn, ms);
-  timers.push(id);
+  intervals.push(id);
   return id;
 }
 
 function addTimeout(fn, ms) {
   const id = setTimeout(fn, ms);
-  timers.push(id);
+  timeouts.push(id);
   return id;
 }
 
+onCleanup(() => {
+  intervals.forEach(clearInterval);
+  timeouts.forEach(clearTimeout);
+  for (const id of Object.keys(turnTimers)) {
+    clearTimer(id);
+  }
+  client.destroy();
+});
+
 client.once(Events.ClientReady, async c => {
-  const CYAN = '\x1b[38;2;0;255;255m';
-  const NEON_GREEN = '\x1b[38;2;57;255;20m';
-  const WHITE = '\x1b[37m';
-  const RED = '\x1b[31m';
-  const NC = '\x1b[0m';
-  const NEON_PINK = '\x1b[38;2;255;0;255m';
-
-  const scavengerCount = await getDFItemCount();
-  const topPlayersResult = await getTopPlayers(1);
-  const { commands } = require('./deploy-commands');
-
   let publicIp = 'Unknown';
   try {
-    const response = await fetch('https://api.ipify.org?format=json');
+    const response = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(5000) });
     const data = await response.json();
-    publicIp = data.ip;
+    publicIp = data.ip || 'Unknown';
   } catch (e) {
     publicIp = 'Unavailable';
   }
@@ -152,38 +155,34 @@ client.once(Events.ClientReady, async c => {
 
   function displayWebhookStatus() {
     let latest = 0;
-    const items = [
-      { label: 'News', getter: 'getNews' },
-      { label: 'Crypto', getter: 'getCrypto' },
-      { label: 'Exchange', getter: 'getExchange' },
-      { label: 'Fuel', getter: 'getFuel' },
-    ];
-    items.forEach(s => {
-      const data = dataStore[s.getter]();
+    const getters = ['getNews', 'getCrypto', 'getExchange', 'getFuel'];
+    for (const getter of getters) {
+      const data = dataStore[getter]();
       if (data.updatedAt && data.updatedAt.getTime() > latest) {
         latest = data.updatedAt.getTime();
       }
-    });
+    }
     console.log(`[Webhook] Last update: ${latest > 0 ? new Date(latest).toLocaleString('vi-VN') : 'Never'}`);
   }
 
-  const { deployCommands } = require('./deploy-commands');
   if (typeof deployCommands === 'function') {
     deployCommands().catch(e => console.error('Failed to register slash commands:', e.message));
   }
 
-  await subscribeNews(CHANNELS.NEWS);
-  await subscribeNews(CHANNELS.FINANCE_PUSH);
+  await Promise.all([
+    subscribeNews(CHANNELS.NEWS),
+    subscribeNews(CHANNELS.FINANCE_PUSH),
+  ]);
 
+  const ouButtons = overUnderGame.getBetButtons();
   for (const channelId of CHANNELS.OU_DEDICATED) {
     await startGame(channelId, 'over-under');
     try {
       const channel = await client.channels.fetch(channelId);
       if (channel) {
-        const { getBetButtons } = require('./src/games/overUnder');
         await channel.send({
-          content: `Keh chuyen dung Tai Xiu da san sang!\n/over <so diem> hoac /under <so diem> de dat cuoc.`,
-          components: getBetButtons()
+          content: 'Kenh chuyen dung Tai Xiu da san sang!\n/over <so diem> hoac /under <so diem> de dat cuoc.',
+          components: ouButtons
         });
       }
     } catch (e) {
@@ -234,14 +233,14 @@ client.once(Events.ClientReady, async c => {
           console.error('Webhook status update failed:', e.message);
         }
       }, 1800000);
-
-      addTimer(() => {
-        reminders.checkReminders(client).catch(e => console.error('Reminder check failed:', e.message));
-      }, 30000);
     }
   } catch (e) {
     console.error('Failed to announce bot online:', e.message);
   }
+
+  addTimer(() => {
+    reminders.checkReminders(client).catch(e => console.error('Reminder check failed:', e.message));
+  }, 30000);
 
   try {
     const bankChannel = await client.channels.fetch(CHANNELS.BANK);
@@ -262,9 +261,14 @@ client.once(Events.ClientReady, async c => {
 
   const startWebhookServer = require('./src/webhook-server');
   const server = startWebhookServer(client);
-  onCleanup(() => new Promise(resolve => server.close(resolve)));
+  onCleanup(() => new Promise(resolve => {
+    server.close(resolve);
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
+  }));
 
-  setTimeout(() => {
+  addTimeout(() => {
     console.log('[Startup] Triggering webhook update...');
     pushAll().catch(e => console.error(`Webhook push failed: ${e.message}`))
       .finally(() => displayWebhookStatus());
@@ -283,7 +287,10 @@ client.once(Events.ClientReady, async c => {
       target: `http://127.0.0.1:${port}/webhook/github`,
       logger: { info: () => {}, error: console.error }
     });
-    smee.start();
+    const smeeEvents = smee.start();
+    if (smeeEvents && typeof smeeEvents.close === 'function') {
+      onCleanup(() => smeeEvents.close());
+    }
     console.log(`[Smee] Forwarding ${process.env.SMEE_URL} -> 127.0.0.1:${port}`);
   }
 
@@ -302,14 +309,23 @@ const { slashHandler, handleSlotInteraction } = require('./src/slash');
 
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isChatInputCommand()) {
-    await slashHandler(interaction, { turnTimers, clearTimer, setTimer });
+    await slashHandler(interaction, { clearTimer });
   } else if (interaction.isButton()) {
-    if (interaction.customId.startsWith('over-under_')) {
-      const data = interaction.customId.replace('over-under_', '');
-      await overUnderGame.handleInteraction(interaction, data);
-    } else if (interaction.customId.startsWith('slot_')) {
-      const data = interaction.customId.replace('slot_', '');
-      await handleSlotInteraction(interaction, data);
+    try {
+      if (interaction.customId.startsWith('over-under_')) {
+        const data = interaction.customId.replace('over-under_', '');
+        await overUnderGame.handleInteraction(interaction, data);
+      } else if (interaction.customId.startsWith('slot_')) {
+        const data = interaction.customId.replace('slot_', '');
+        await handleSlotInteraction(interaction, data);
+      }
+    } catch (err) {
+      console.error(`Button interaction ${interaction.customId} error:`, err.message);
+      if (interaction.replied || interaction.deferred) {
+        await interaction.editReply('❌ Đã xảy ra lỗi khi xử lý thao tác.').catch(() => {});
+      } else {
+        await interaction.reply({ content: '❌ Đã xảy ra lỗi khi xử lý thao tác.', ephemeral: true }).catch(() => {});
+      }
     }
   }
 });
@@ -359,6 +375,8 @@ client.on(Events.MessageCreate, async message => {
     message.reply(helpMsg);
     return;
   }
+
+  if (!GAME_CHANNELS.has(message.channel.id)) return;
 
   const state = await getGameState(message.channel.id);
 

@@ -9,13 +9,23 @@ const parser = new Parser({
   headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/91.0.4472.124 Safari/537.36' }
 });
 
-axiosRetry.default(axios, { retries: 2, retryDelay: axiosRetry.exponentialDelay });
+const http = axios.create();
+const applyAxiosRetry = axiosRetry.default || axiosRetry;
+applyAxiosRetry(http, { retries: 2, retryDelay: axiosRetry.exponentialDelay });
 
 const WEBHOOK_BASE = process.env.WEBHOOK_URL || `http://localhost:${process.env.WEBHOOK_PORT || 3000}`;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 
 function authHeader() {
-  return { Authorization: 'Bearer ' + WEBHOOK_SECRET };
+  return WEBHOOK_SECRET ? { Authorization: 'Bearer ' + WEBHOOK_SECRET } : {};
+}
+
+function shuffleInPlace(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
 }
 
 // ─── Tin tức (Lọc nguồn lỗi) ───
@@ -43,17 +53,17 @@ async function fetchNews() {
     }
   }));
   const flat = results.flat();
-  const shuffled = flat.sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, 5);
+  return shuffleInPlace(flat).slice(0, 5);
 }
 
 // ─── Tỷ giá ───
 async function fetchExchangeRate() {
   try {
     console.log('📡 Đang lấy tỷ giá...');
-    const res = await axios.get('https://api.exchangerate-api.com/v4/latest/USD', { timeout: 8000 });
+    const res = await http.get('https://api.exchangerate-api.com/v4/latest/USD', { timeout: 8000 });
+    const r = res.data?.rates;
+    if (!r?.VND) throw new Error('Dữ liệu tỷ giá không hợp lệ');
     console.log('✅ Đã lấy tỷ giá thành công.');
-    const r = res.data.rates;
     return `💸 **TỶ GIÁ NGOẠI TỆ (1 USD)**\n---\n🇻🇳 VND: \`${r.VND.toLocaleString()}đ\` | 🇪🇺 EUR: \`${r.EUR}\` | 🇯🇵 JPY: \`${r.JPY}\``;
   } catch (e) {
     console.error('⚠️ Lỗi lấy tỷ giá: ' + e.message);
@@ -65,9 +75,12 @@ async function fetchExchangeRate() {
 async function fetchCrypto() {
   try {
     console.log('📡 Đang lấy giá Crypto...');
-    const res = await axios.get('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,binancecoin,solana&vs_currencies=usd', { timeout: 10000 });
-    console.log('✅ Đã lấy giá Crypto thành công.');
+    const res = await http.get('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd', { timeout: 10000 });
     const d = res.data;
+    if (!d?.bitcoin?.usd || !d?.ethereum?.usd || !d?.solana?.usd) {
+      throw new Error('Dữ liệu Crypto không đầy đủ');
+    }
+    console.log('✅ Đã lấy giá Crypto thành công.');
     return `🪙 **GIÁ CRYPTO**\n₿ BTC: \`$${d.bitcoin.usd.toLocaleString()}\` | 💎 ETH: \`$${d.ethereum.usd.toLocaleString()}\` | ☀️ SOL: \`$${d.solana.usd.toLocaleString()}\``;
   } catch (e) {
     console.error('⚠️ Lỗi lấy giá Crypto: ' + e.message);
@@ -84,9 +97,9 @@ async function fetchFuel() {
 // ─── Push webhook ───
 async function push(endpoint, body) {
   try {
-    const res = await axios.post(WEBHOOK_BASE + endpoint, body, { 
-      headers: authHeader(), 
-      timeout: 15000 
+    await http.post(WEBHOOK_BASE + endpoint, body, {
+      headers: authHeader(),
+      timeout: 15000
     });
     console.log(`✅ ${endpoint} → OK`);
   } catch (e) {
@@ -98,35 +111,37 @@ async function push(endpoint, body) {
 async function pushAll() {
   console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${new Date().toLocaleString('vi-VN')}`);
 
-  // 1. Xử lý Tin tức
-  const news = await fetchNews();
-  if (news.length > 0) {
-    const textNews = news.map(item => `• [${item.title}](<${item.link}>)`).join('\n');
-    await push('/webhook/news', { 
-      channel: CHANNELS.NEWS, 
-      content: `📰 **TIN TỨC MỚI CẬP NHẬT**\n${textNews}` 
-    });
-  }
-
-  // 2. Xử lý Tài chính
-  const [exchange, crypto, fuel] = await Promise.all([
+  const [news, exchange, crypto, fuel] = await Promise.all([
+    fetchNews(),
     fetchExchangeRate(),
     fetchCrypto(),
     fetchFuel(),
   ]);
 
-  if (exchange) await push('/webhook/tygia', { content: exchange });
-  if (crypto)   await push('/webhook/crypto', { content: crypto });
-  if (fuel)     await push('/webhook/xang',   { content: fuel });
+  const tasks = [];
+
+  if (news.length > 0) {
+    const textNews = news.map(item => `• [${item.title}](<${item.link}>)`).join('\n');
+    tasks.push(push('/webhook/news', {
+      channel: CHANNELS.NEWS,
+      items: news,
+      content: `📰 **TIN TỨC MỚI CẬP NHẬT**\n${textNews}`
+    }));
+  }
+
+  if (exchange) tasks.push(push('/webhook/tygia', { content: exchange }));
+  if (crypto)   tasks.push(push('/webhook/crypto', { content: crypto }));
+  if (fuel)     tasks.push(push('/webhook/xang',   { content: fuel }));
 
   const combined = [exchange, crypto, fuel].filter(Boolean).join('\n\n');
   if (combined) {
-    await push('/webhook/finance', { 
-      channel: CHANNELS.FINANCE_PUSH, 
-      content: combined + '\n\n*🔔 Cập nhật tự động mỗi 2 giờ*' 
-    });
+    tasks.push(push('/webhook/finance', {
+      channel: CHANNELS.FINANCE_PUSH,
+      content: combined + '\n\n*🔔 Cập nhật tự động mỗi 2 giờ*'
+    }));
   }
-  
+
+  await Promise.all(tasks);
   console.log('🏁 Chu kỳ hoàn tất.\n');
 }
 

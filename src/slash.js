@@ -1,5 +1,4 @@
-const { getGameState, startGame, stopGame, getUserProfile, getTopPlayers, deposit, withdraw, takeLoan, payback, claimReward, subscribeNews, unsubscribeNews, addPoints, CURRENCY_NAME, CURRENCY_ICON, initStorage, getStorage, getStorageItems, getStorageValue, sellItem, sellAllItems, upgradeStorage, applyUpgradeStorage } = require('./database');
-const noituGame = require('./games/noitu');
+const { startGame, stopGame, getUserProfile, getTopPlayers, deposit, withdraw, takeLoan, payback, claimReward, subscribeNews, unsubscribeNews, addPoints, CURRENCY_NAME, CURRENCY_ICON, initStorage, getStorage, getStorageItems, getSoldItemsCount, sellItem, sellAllItems, upgradeStorage, applyUpgradeStorage } = require('./database');
 const overUnderGame = require('./games/overUnder');
 const dataStore = require('./data-store');
 const scavengeGame = require('./scavenge');
@@ -12,37 +11,55 @@ const { CHANNELS } = require('./config');
 const slotGame = require('./games/slot');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 
-function requireChannel(interaction, channelId, msg) {
+function truncate(text, maxLen = 1950) {
+  return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
+}
+
+async function requireChannel(interaction, channelId, msg) {
   if (interaction.channelId !== channelId) {
-    interaction.reply({ content: msg, ephemeral: true });
+    await interaction.reply({ content: msg, ephemeral: true });
     return false;
   }
   return true;
 }
 
-function requireChannelInList(interaction, channels, msg) {
+async function requireChannelInList(interaction, channels, msg) {
   if (!channels.includes(interaction.channelId)) {
-    interaction.reply({ content: msg, ephemeral: true });
+    await interaction.reply({ content: msg, ephemeral: true });
     return false;
   }
   return true;
 }
 
-const FINANCE_GETTERS = { crypto: 'getCrypto', xang: 'getFuel', tygia: 'getExchange' };
-const FINANCE_LABELS = { crypto: 'crypto', xang: 'giá xăng', tygia: 'tỷ giá' };
+const FINANCE_CONFIG = {
+  crypto: { getter: 'getCrypto', label: 'crypto' },
+  xang:   { getter: 'getFuel', label: 'giá xăng' },
+  tygia:  { getter: 'getExchange', label: 'tỷ giá' },
+  gold:   { getter: 'getGold', label: 'giá vàng' },
+};
 
-async function handleFinanceData(interaction, getter) {
-  const { content, updatedAt, change } = dataStore[getter]();
-  const label = Object.keys(FINANCE_GETTERS).find(k => FINANCE_GETTERS[k] === getter);
+const STORAGE_TIER_EMOJI = {
+  trash: '🗑️',
+  common: '⬜',
+  uncommon: '🟢',
+  rare: '🔵',
+  epic: '🟣',
+  legendary: '🟡',
+  mythic: '🔴',
+};
+
+async function handleFinanceData(interaction, commandName) {
+  const cfg = FINANCE_CONFIG[commandName];
+  const { content, updatedAt, change } = dataStore[cfg.getter]();
   if (!content) {
-    await interaction.editReply(`Chưa có dữ liệu ${FINANCE_LABELS[label]}. Hãy đợi webhook cập nhật.`);
+    await interaction.editReply(`⏳ Chưa có dữ liệu ${cfg.label}. Hãy đợi webhook cập nhật.`);
     return;
   }
-  await interaction.editReply(`${content}${change}\nCập nhật: ${updatedAt.toLocaleString('vi-VN')}`);
+  await interaction.editReply(truncate(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`));
 }
 
-const slashHandler = async (interaction, { turnTimers, clearTimer, setTimer }) => {
-  const { commandName, options, channelId, user } = interaction;
+const slashHandler = async (interaction, { clearTimer }) => {
+  const { commandName, options } = interaction;
 
   try {
     switch (commandName) {
@@ -115,18 +132,19 @@ const slashHandler = async (interaction, { turnTimers, clearTimer, setTimer }) =
       case 'crypto':
       case 'xang':
       case 'tygia':
-        if (!requireChannel(interaction, CHANNELS.FINANCE_CMD, '❌ Lệnh này chỉ sử dụng được trong kênh Tài chính.')) return;
+      case 'gold':
+        if (!(await requireChannel(interaction, CHANNELS.FINANCE_CMD, '❌ Lệnh này chỉ sử dụng được trong kênh Tài chính.'))) return;
         await interaction.deferReply();
-        await handleFinanceData(interaction, FINANCE_GETTERS[commandName]);
+        await handleFinanceData(interaction, commandName);
         break;
 
       case 'over':
-        if (!requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.')) return;
+        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.'))) return;
         await overUnderGame.handleSlashBet(interaction, '!over');
         break;
 
       case 'under':
-        if (!requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.')) return;
+        if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Lệnh Tài Xỉu chỉ sử dụng được trong kênh chuyên dụng.'))) return;
         await overUnderGame.handleSlashBet(interaction, '!under');
         break;
 
@@ -164,12 +182,6 @@ const slashHandler = async (interaction, { turnTimers, clearTimer, setTimer }) =
 
       case 'search':
         await handleSearch(interaction);
-        break;
-
-      case 'gold':
-        if (!requireChannel(interaction, CHANNELS.FINANCE_CMD, '❌ Lệnh này chỉ sử dụng được trong kênh Tài chính.')) return;
-        await interaction.deferReply();
-        await handleGold(interaction);
         break;
 
       case 'fishing':
@@ -235,12 +247,12 @@ async function handleHelp(interaction) {
 
 async function handleStart(interaction, gameType, { clearTimer }) {
   if (gameType === 'noitu') {
-    if (!requireChannelInList(interaction, CHANNELS.NOITU, '❌ Trò chơi Nối Từ chỉ được phép chơi trong kênh chuyên dụng.')) return;
+    if (!(await requireChannelInList(interaction, CHANNELS.NOITU, '❌ Trò chơi Nối Từ chỉ được phép chơi trong kênh chuyên dụng.'))) return;
     await startGame(interaction.channelId, 'noitu');
     clearTimer(interaction.channelId);
     await interaction.reply('🎮 Trò chơi Nối Từ đã bắt đầu! Hãy nhập từ đầu tiên.');
   } else if (gameType === 'over-under' || gameType === 'taixiu') {
-    if (!requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Trò chơi Tài Xỉu chỉ được phép chơi trong kênh chuyên dụng.')) return;
+    if (!(await requireChannelInList(interaction, CHANNELS.OU_DEDICATED, '❌ Trò chơi Tài Xỉu chỉ được phép chơi trong kênh chuyên dụng.'))) return;
     await startGame(interaction.channelId, 'over-under');
     clearTimer(interaction.channelId);
     const disclaimer =
@@ -290,46 +302,42 @@ function getSlotResponse(username, userId, result, win, multiplier, title, color
   return { embeds: [embed], components: [row] };
 }
 
-async function handleSlot(interaction) {
-  const bet = interaction.options.getInteger('bet');
-  if (bet < 100 || bet % 100 !== 0) {
+async function executeSlotSpin(interaction, bet, isUpdate) {
+  if (isNaN(bet) || bet < 100 || bet % 100 !== 0) {
     await interaction.reply({ content: `❌ Mức cược tối thiểu là 100 ${CURRENCY_NAME} và phải là bội số của 100.`, ephemeral: true });
     return;
   }
-  
+
   const p = await getUserProfile(interaction.user.id);
   if (!p || p.points < bet) {
-    await interaction.reply({ content: `❌ Bạn không đủ tiền mặt để chơi. (Hiện có: ${p ? p.points : 0} ${CURRENCY_NAME})`, ephemeral: true });
+    await interaction.reply({
+      content: `❌ Bạn không đủ tiền mặt để ${isUpdate ? 'tiếp tục quay mức cược này' : 'chơi'}. (Hiện có: ${p ? p.points.toLocaleString() : 0} ${CURRENCY_NAME})`,
+      ephemeral: true,
+    });
     return;
   }
 
   const { result, win, multiplier, title, color } = slotGame.play(bet);
-  
   await addPoints(interaction.user.id, interaction.user.username, win - bet);
   const newPoints = p.points + win - bet;
 
   const response = getSlotResponse(interaction.user.username, interaction.user.id, result, win, multiplier, title, color, bet, newPoints);
-  await interaction.reply(response);
+  if (isUpdate) {
+    await interaction.update(response);
+  } else {
+    await interaction.reply(response);
+  }
+}
+
+async function handleSlot(interaction) {
+  const bet = interaction.options.getInteger('bet');
+  await executeSlotSpin(interaction, bet, false);
 }
 
 async function handleSlotInteraction(interaction, data) {
   if (data.startsWith('spin_')) {
-    const bet = parseInt(data.replace('spin_', ''));
-    if (isNaN(bet)) return;
-
-    const p = await getUserProfile(interaction.user.id);
-    if (!p || p.points < bet) {
-      await interaction.reply({ content: `❌ Bạn không đủ tiền mặt để tiếp tục quay mức cược này. (Hiện có: ${p ? p.points : 0} ${CURRENCY_NAME})`, ephemeral: true });
-      return;
-    }
-
-    const { result, win, multiplier, title, color } = slotGame.play(bet);
-    
-    await addPoints(interaction.user.id, interaction.user.username, win - bet);
-    const newPoints = p.points + win - bet;
-
-    const response = getSlotResponse(interaction.user.username, interaction.user.id, result, win, multiplier, title, color, bet, newPoints);
-    await interaction.update(response);
+    const bet = parseInt(data.replace('spin_', ''), 10);
+    await executeSlotSpin(interaction, bet, true);
   }
 }
 
@@ -393,39 +401,39 @@ async function handleBalance(interaction) {
 }
 
 async function handleDeposit(interaction) {
-  if (!requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.')) return;
+  if (!(await requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.'))) return;
   const amount = interaction.options.getInteger('amount');
   if (amount < 100 || amount % 100 !== 0) {
     await interaction.reply({ content: `❌ Số tiền gửi phải là bội số của 100 ${CURRENCY_NAME}.`, ephemeral: true });
     return;
   }
-  const p = await getUserProfile(interaction.user.id);
-  if (!p || p.points < amount) {
+  await getUserProfile(interaction.user.id);
+  const ok = await deposit(interaction.user.id, amount);
+  if (!ok) {
     await interaction.reply({ content: '❌ Bạn không đủ tiền mặt để gửi.', ephemeral: true });
     return;
   }
-  await deposit(interaction.user.id, amount);
   await interaction.reply(`✅ Đã gửi \`${amount.toLocaleString()} ${CURRENCY_NAME}\` vào ngân hàng.`);
 }
 
 async function handleWithdraw(interaction) {
-  if (!requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.')) return;
+  if (!(await requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.'))) return;
   const amount = interaction.options.getInteger('amount');
   if (amount < 100 || amount % 100 !== 0) {
     await interaction.reply({ content: `❌ Số tiền rút phải là bội số của 100 ${CURRENCY_NAME}.`, ephemeral: true });
     return;
   }
-  const p = await getUserProfile(interaction.user.id);
-  if (!p || p.bank < amount) {
+  await getUserProfile(interaction.user.id);
+  const ok = await withdraw(interaction.user.id, amount);
+  if (!ok) {
     await interaction.reply({ content: '❌ Bạn không đủ tiền trong ngân hàng để rút.', ephemeral: true });
     return;
   }
-  await withdraw(interaction.user.id, amount);
   await interaction.reply(`✅ Đã rút \`${amount.toLocaleString()} ${CURRENCY_NAME}\` về tiền mặt.`);
 }
 
 async function handleLoan(interaction) {
-  if (!requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.')) return;
+  if (!(await requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.'))) return;
   const amount = interaction.options.getInteger('amount');
   const LOAN_LIMIT = 5000;
   const LOAN_COOLDOWN = 3600000;
@@ -455,7 +463,7 @@ async function handleLoan(interaction) {
 }
 
 async function handlePayback(interaction) {
-  if (!requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.')) return;
+  if (!(await requireChannel(interaction, CHANNELS.BANK, '❌ Lệnh này chỉ được sử dụng trong kênh Ngân hàng.'))) return;
   const p = await getUserProfile(interaction.user.id);
   if (!p || p.loan <= 0) {
     await interaction.reply({ content: '❌ Bạn không có khoản nợ nào cần trả.', ephemeral: true });
@@ -463,17 +471,17 @@ async function handlePayback(interaction) {
   }
 
   const amountStr = interaction.options.getString('amount');
-  const amount = amountStr === 'all' ? p.loan : parseInt(amountStr);
+  const amount = amountStr === 'all' ? p.loan : parseInt(amountStr, 10);
   if (isNaN(amount) || amount < 100 || (amount % 100 !== 0 && amount !== p.loan)) {
     await interaction.reply({ content: `❌ Số tiền trả phải là bội số của 100 ${CURRENCY_NAME} hoặc "all".`, ephemeral: true });
     return;
   }
-  if (p.points < amount) {
-    await interaction.reply({ content: '❌ Bạn không đủ tiền mặt để trả nợ.', ephemeral: true });
+  const actualPay = Math.min(amount, p.loan);
+  const ok = await payback(interaction.user.id, actualPay);
+  if (!ok) {
+    await interaction.reply({ content: '❌ Bạn không đủ tiền mặt để trả nợ (hoặc khoản nợ đã thay đổi).', ephemeral: true });
     return;
   }
-  const actualPay = Math.min(amount, p.loan);
-  await payback(interaction.user.id, actualPay);
   await interaction.reply(`✅ Bạn đã trả \`${actualPay.toLocaleString()} ${CURRENCY_NAME}\`. Nợ còn lại: \`${(p.loan - actualPay).toLocaleString()} ${CURRENCY_NAME}\`.`);
 }
 
@@ -486,33 +494,6 @@ async function handleNews(interaction) {
     await unsubscribeNews(interaction.channelId);
     await interaction.reply('🔕 Đã hủy đăng ký nhận tin tức tại kênh này.');
   }
-}
-
-async function handleCrypto(interaction) {
-  const { content, updatedAt, change } = dataStore.getCrypto();
-  if (!content) {
-    await interaction.editReply('⏳ Chưa có dữ liệu crypto. Hãy đợi webhook cập nhật.');
-    return;
-  }
-  await interaction.editReply(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`);
-}
-
-async function handleXang(interaction) {
-  const { content, updatedAt, change } = dataStore.getFuel();
-  if (!content) {
-    await interaction.editReply('⏳ Chưa có dữ liệu giá xăng. Hãy đợi webhook cập nhật.');
-    return;
-  }
-  await interaction.editReply(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`);
-}
-
-async function handleTygia(interaction) {
-  const { content, updatedAt, change } = dataStore.getExchange();
-  if (!content) {
-    await interaction.editReply('⏳ Chưa có dữ liệu tỷ giá. Hãy đợi webhook cập nhật.');
-    return;
-  }
-  await interaction.editReply(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`);
 }
 
 async function handleScavenge(interaction) {
@@ -570,15 +551,27 @@ async function handleScavenge(interaction) {
     }
     const durLabel = scavengeGame.DURATION_OPTIONS[timeOpt]?.label || `${timeOpt} phút`;
 
+    if (result.firstLoot?.died) {
+      await interaction.editReply({ content:
+        `💀 **Vừa vào ${map.emoji} ${map.name} đã bị giết bởi ${result.firstLoot.enemy.emoji} ${result.firstLoot.enemy.name}!**\n` +
+        `${result.firstLoot.enemy.desc} đã hạ gục bạn ngay lượt lụm đầu tiên.\n` +
+        `💸 Phí vào: \`${map.entryFee.toLocaleString()} ${CURRENCY_NAME}\` — Chúc may mắn lần sau!`
+      });
+      return;
+    }
+
     let lootMsg = '';
-    if (result.firstLoot && !result.firstLoot.error) {
+    let usedSlots = 0;
+    if (result.firstLoot && !result.firstLoot.error && result.firstLoot.item) {
       const item = result.firstLoot.item;
-      lootMsg = `\n${item.rareEmoji} **${item.name}** ${item.rareLabel}\n└ ${item.emoji} ${item.rarityName} (${item.rarityColor}) | ${item.slots}ô | \`${item.value.toLocaleString()} ${CURRENCY_NAME}\`\n`;
+      usedSlots = result.firstLoot.slot || item.slots || 0;
+      const rareTag = item.rareLabel ? ` ${item.rareLabel}` : '';
+      lootMsg = `\n${item.rareEmoji || ''} **${item.name}**${rareTag}\n└ ${item.emoji} ${item.rarityName} (${item.rarityColor}) | ${item.slots}ô | \`${item.value.toLocaleString()} ${CURRENCY_NAME}\`\n`;
     }
 
     sessionMsg = `${map.emoji} **${map.name}** — Bắt đầu lụm rác!\n` +
       `⏱️ Thời gian: ${durLabel}\n` +
-      `🎒 Balo: 0/${result.session.maxSlots} ô\n` +
+      `🎒 Balo: ${usedSlots}/${result.session.maxSlots} ô\n` +
       `💸 Phí vào: \`${map.entryFee.toLocaleString()} ${CURRENCY_NAME}\`\n` +
       `${lootMsg}` +
       `_Bot đang auto-loot... Dùng \`/scavenge backpack\` để xem balo._`;
@@ -614,7 +607,7 @@ async function handleScavenge(interaction) {
   }
 
   if (sub === 'buyslots') {
-    const numSlots = interaction.options.getInteger('số_lượng');
+    const numSlots = interaction.options.getInteger('so_luong');
     const buyInfo = scavengeGame.buyBackpackSlots(interaction.user.id, numSlots);
     if (buyInfo.error) {
       await interaction.editReply({ content: `❌ ${buyInfo.error}` });
@@ -656,7 +649,7 @@ async function handleScavenge(interaction) {
       total += item.value;
     });
     msg += `\n💵 **Tổng giá trị:** \`${total.toLocaleString()} ${CURRENCY_NAME}\``;
-    await interaction.editReply({ content: msg });
+    await interaction.editReply({ content: truncate(msg) });
     return;
   }
 
@@ -678,8 +671,8 @@ async function handleScavenge(interaction) {
     msg += `\n📦 **Đã cất ${result.stored}/${result.itemCount} món vào kho**\n`;
     if (result.full) msg += `⚠️ Kho đầy! Một số món đã bị bỏ lại.\n`;
     msg += `⏱️ ${Math.floor(result.duration / 60)}p${result.duration % 60}s\n`;
-    msg += `💡 Dùng \`/storage\` để xem kho và bán đồ.`;
-    await interaction.editReply({ content: msg });
+    msg += `💡 Dùng \`/storage view\` để xem kho và bán đồ.`;
+    await interaction.editReply({ content: truncate(msg) });
     return;
   }
 }
@@ -699,7 +692,11 @@ async function handleStorage(interaction) {
     }
     await addPoints(interaction.user.id, interaction.user.username, -info.cost);
     const result = await applyUpgradeStorage(interaction.user.id);
-    if (result.error) { await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true }); return; }
+    if (result.error) {
+      await addPoints(interaction.user.id, interaction.user.username, info.cost);
+      await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true });
+      return;
+    }
     await interaction.reply({ content: `✅ Đã nâng cấp kho lên **${result.capacity} ô** (${info.cost.toLocaleString()} ${CURRENCY_NAME}).`, ephemeral: true });
     return;
   }
@@ -713,7 +710,7 @@ async function handleStorage(interaction) {
       await interaction.reply({ content: `💰 Đã bán **${result.count} món** được \`${result.total.toLocaleString()} ${CURRENCY_NAME}\`.`, ephemeral: true });
       return;
     }
-    const itemId = parseInt(itemOpt);
+    const itemId = parseInt(itemOpt, 10);
     if (isNaN(itemId)) { await interaction.reply({ content: '❌ ID không hợp lệ. Dùng `/storage view` xem ID.', ephemeral: true }); return; }
     const result = await sellItem(itemId, interaction.user.id);
     if (result.error) { await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true }); return; }
@@ -723,37 +720,29 @@ async function handleStorage(interaction) {
   }
 
   // view
-  const storage = await getStorage(interaction.user.id);
-  const items = await getStorageItems(interaction.user.id);
-  const soldItems = await getStorageItems(interaction.user.id, 1);
-  const valueInfo = await getStorageValue(interaction.user.id);
+  const [storage, items, soldCount] = await Promise.all([
+    getStorage(interaction.user.id),
+    getStorageItems(interaction.user.id),
+    getSoldItemsCount(interaction.user.id),
+  ]);
+  const totalValue = items.reduce((sum, item) => sum + item.value, 0);
 
   let msg = `📦 **KHO ĐỒ** — ${storage.capacity} ô (đã dùng ${items.length}/${storage.capacity})\n`;
   if (items.length > 0) {
     msg += `\n`;
     items.slice(0, 20).forEach((item, i) => {
-      const tiers = { trash: '🗑️', common: '🟢', uncommon: '🔵', rare: '🟣', epic: '🟠', legendary: '🔴' };
-      msg += `${i + 1}. #${item.id} ${tiers[item.tier] || '❓'} ${item.name} — \`${item.value.toLocaleString()}đ\`\n`;
+      msg += `${i + 1}. #${item.id} ${STORAGE_TIER_EMOJI[item.tier] || '❓'} ${item.name} — \`${item.value.toLocaleString()}đ\`\n`;
     });
     if (items.length > 20) msg += `... và ${items.length - 20} món nữa\n`;
-    msg += `\n💰 **Tổng giá trị kho:** \`${valueInfo.total.toLocaleString()} ${CURRENCY_NAME}\`\n`;
+    msg += `\n💰 **Tổng giá trị kho:** \`${totalValue.toLocaleString()} ${CURRENCY_NAME}\`\n`;
   } else {
     msg += `\nKho trống. Đi lụm rác để có đồ!\n`;
   }
   msg += `\n📋 **Các lệnh:**\n`;
   msg += `- \`/storage sell <id | all>\`: Bán 1 món hoặc tất cả\n`;
   msg += `- \`/storage upgrade\`: Nâng cấp kho (100→150: 5.000$, 150→200: 15.000$)`;
-  if (soldItems.length > 0) msg += `\n📜 Đã bán: ${soldItems.length} món`;
-  await interaction.reply({ content: msg, ephemeral: true });
-}
-
-async function handleGold(interaction) {
-  const { content, updatedAt, change } = dataStore.getGold();
-  if (!content) {
-    await interaction.editReply('⏳ Chưa có dữ liệu giá vàng. Hãy đợi webhook cập nhật.');
-    return;
-  }
-  await interaction.editReply(`${content}${change}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`);
+  if (soldCount > 0) msg += `\n📜 Đã bán: ${soldCount} món`;
+  await interaction.reply({ content: truncate(msg), ephemeral: true });
 }
 
 async function handleWebhookStatus(interaction) {
@@ -793,7 +782,7 @@ async function handleSaeed(interaction) {
 }
 
 async function replyWithTruncation(interaction, text, maxLen = 1900) {
-  await interaction.editReply(text.length > maxLen ? text.slice(0, maxLen) + '...' : text);
+  await interaction.editReply(truncate(text, maxLen));
 }
 
 async function handleRemind(interaction) {
@@ -811,21 +800,21 @@ async function handleWiki(interaction) {
   await interaction.deferReply();
   const query = interaction.options.getString('query');
   const result = await lookup.wiki(query);
-  await interaction.editReply(result);
+  await replyWithTruncation(interaction, result);
 }
 
 async function handleDefine(interaction) {
   await interaction.deferReply();
   const word = interaction.options.getString('word');
   const result = await lookup.define(word);
-  await interaction.editReply(result);
+  await replyWithTruncation(interaction, result);
 }
 
 async function handleSearch(interaction) {
   await interaction.deferReply();
   const query = interaction.options.getString('query');
   const result = await lookup.search(query);
-  await interaction.editReply(result);
+  await replyWithTruncation(interaction, result);
 }
 
 async function handleFishing(interaction) {
@@ -840,11 +829,11 @@ async function handleFishing(interaction) {
     }
 
     const p = await getUserProfile(interaction.user.id);
-    if (p && p.points < spot.entryFee) {
-      await interaction.reply({ content: `❌ Bạn cần \`${spot.entryFee.toLocaleString()} ${CURRENCY_NAME}\` để vào ${spot.emoji} ${spot.name}. Bạn có \`${(p.points || 0).toLocaleString()}\`.`, ephemeral: true });
+    if (!p || p.points < spot.entryFee) {
+      await interaction.reply({ content: `❌ Bạn cần \`${spot.entryFee.toLocaleString()} ${CURRENCY_NAME}\` để vào ${spot.emoji} ${spot.name}. Bạn có \`${(p?.points || 0).toLocaleString()}\`.`, ephemeral: true });
       return;
     }
-    if (spot.entryFee > 0 && p) {
+    if (spot.entryFee > 0) {
       await addPoints(interaction.user.id, interaction.user.username, -spot.entryFee);
     }
 
@@ -854,6 +843,9 @@ async function handleFishing(interaction) {
 
     const result = await fishingGame.cast(interaction.user.id, spotId);
     if (result.error) {
+      if (spot.entryFee > 0) {
+        await addPoints(interaction.user.id, interaction.user.username, spot.entryFee);
+      }
       await interaction.editReply({ content: `❌ ${result.error}` });
       return;
     }
@@ -879,14 +871,14 @@ async function handleFishing(interaction) {
       await interaction.reply({ content: '🎒 Giỏ cá trống. Dùng `/fishing cast` để đi câu!', ephemeral: true });
       return;
     }
-    await interaction.reply({ content: inv, ephemeral: true });
+    await interaction.reply({ content: truncate(inv), ephemeral: true });
     return;
   }
 
   if (sub === 'sell') {
     const itemOpt = interaction.options.getString('item') || 'all';
     if (itemOpt === 'all') {
-      const result = await fishingGame.sellAll(interaction.user.id);
+      const result = await fishingGame.sellAll(interaction.user.id, interaction.user.username);
       if (result.error) {
         await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true });
         return;
@@ -895,7 +887,7 @@ async function handleFishing(interaction) {
       await interaction.reply({ content: `💰 Đã bán **${result.count} con** được ${valueStr}.`, ephemeral: true });
       return;
     }
-    const index = parseInt(itemOpt) - 1;
+    const index = parseInt(itemOpt, 10) - 1;
     if (isNaN(index)) {
       await interaction.reply({ content: '❌ Chỉ số không hợp lệ. Dùng `/fishing inventory` xem số.', ephemeral: true });
       return;
@@ -923,12 +915,12 @@ async function handleFishing(interaction) {
     const shop = fishingGame.getShop();
     let msg = `🏪 **CỬA HÀNG DỤNG CỤ CÂU CÁ**\n\n`;
     msg += `**🎋 CẦN CÂU:**\n`;
-    shop.rods.forEach(([id, rod]) => {
+    shop.rods.forEach(([, rod]) => {
       const costStr = rod.cost === 0 ? 'Miễn phí' : `\`${rod.cost.toLocaleString()} ${CURRENCY_NAME}\``;
       msg += `${rod.emoji} **${rod.name}** — ${costStr}\n└ Tỉ lệ: x${rod.mult} | Tỉ lệ bắt: ${Math.floor(rod.catchRate * 100)}%\n`;
     });
     msg += `\n**🪱 MỒI CÂU:**\n`;
-    shop.baits.forEach(([id, bait]) => {
+    shop.baits.forEach(([, bait]) => {
       const costStr = bait.cost === 0 ? 'Miễn phí' : `\`${bait.cost.toLocaleString()} ${CURRENCY_NAME}\``;
       msg += `${bait.emoji} **${bait.name}** — ${costStr}\n└ Hệ số: x${bait.mult}\n`;
     });
@@ -939,7 +931,7 @@ async function handleFishing(interaction) {
 
   if (sub === 'buyrod') {
     const rodId = interaction.options.getString('rod');
-    const result = await fishingGame.buyRod(interaction.user.id, rodId);
+    const result = await fishingGame.buyRod(interaction.user.id, rodId, interaction.user.username);
     if (result.error) {
       await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true });
       return;
@@ -950,7 +942,7 @@ async function handleFishing(interaction) {
 
   if (sub === 'buybait') {
     const baitId = interaction.options.getString('bait');
-    const result = await fishingGame.buyBait(interaction.user.id, baitId);
+    const result = await fishingGame.buyBait(interaction.user.id, baitId, interaction.user.username);
     if (result.error) {
       await interaction.reply({ content: `❌ ${result.error}`, ephemeral: true });
       return;

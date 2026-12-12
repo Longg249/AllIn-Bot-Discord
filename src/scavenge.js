@@ -1,4 +1,5 @@
-const { initStorage, addItemToStorage, getRandomDFItem } = require('./database');
+const { addItemsToStorage, getRandomDFItem } = require('./database');
+const { onCleanup } = require('./restart');
 
 const MAX_SLOTS = 20;
 const AUTO_LOOT_INTERVAL = 12000;
@@ -27,6 +28,14 @@ const DEATH_PROBABILITY = {
 };
 
 const activeSessions = new Map();
+
+onCleanup(() => {
+  for (const session of activeSessions.values()) {
+    clearTimeout(session.timer);
+    if (session.autoLootTimer) clearInterval(session.autoLootTimer);
+  }
+  activeSessions.clear();
+});
 
 const MAPS = {
   zeroDamEZ: {
@@ -122,7 +131,22 @@ function getRareFindLabel(mult) {
 async function findRandomItem(mapId) {
   const map = MAPS[mapId];
   const item = await getRandomDFItem();
-  if (!item) return { name: 'Unknown Item', rarity: getRarity(0), tier: 'common', value: randomValue('common'), emoji: RARITY[0].emoji, slots: 1 };
+  if (!item) {
+    const rarity = RARITY[0];
+    return {
+      name: 'Unknown Item',
+      tier: 'common',
+      rarityId: rarity.id,
+      rarityName: rarity.name,
+      rarityColor: rarity.color,
+      value: randomValue('common'),
+      emoji: rarity.emoji,
+      icon: null,
+      slots: 1,
+      rareLabel: '',
+      rareEmoji: '',
+    };
+  }
 
   const tier = pickTier(map.tiers);
   const rareMult = getRareFindMultiplier();
@@ -169,9 +193,13 @@ function applyBackpackUpgrade(userId, numSlots) {
 }
 
 async function startSession(userId, username, mapId, durationMinutes = 5, opts = {}) {
+  const now = Date.now();
   const existing = activeSessions.get(userId);
-  if (existing && Date.now() < existing.endTime) {
-    return { error: `Bạn đang có session ở ${MAPS[existing.mapId].name}. Hãy dùng \`!scavenge end\` để kết thúc.` };
+  if (existing) {
+    if (now < existing.endTime) {
+      return { error: `Bạn đang có session ở ${MAPS[existing.mapId].name}. Hãy dùng \`/scavenge end\` để kết thúc.` };
+    }
+    await endSession(userId);
   }
 
   const dur = DURATION_OPTIONS[durationMinutes];
@@ -184,8 +212,8 @@ async function startSession(userId, username, mapId, durationMinutes = 5, opts =
     username,
     mapId,
     durationMinutes,
-    startTime: Date.now(),
-    endTime: Date.now() + dur.ms,
+    startTime: now,
+    endTime: now + dur.ms,
     backpack: [],
     maxSlots: MAX_SLOTS,
     ended: false,
@@ -194,8 +222,12 @@ async function startSession(userId, username, mapId, durationMinutes = 5, opts =
     onLoot,
   };
 
-  session.timer = setTimeout(() => endSession(userId), dur.ms);
-  session.autoLootTimer = setInterval(() => autoLoot(userId), AUTO_LOOT_INTERVAL);
+  session.timer = setTimeout(() => {
+    endSession(userId).catch(err => console.error('Scavenge auto-end error:', err.message));
+  }, dur.ms);
+  session.autoLootTimer = setInterval(() => {
+    autoLoot(userId).catch(err => console.error('Scavenge auto-loot error:', err.message));
+  }, AUTO_LOOT_INTERVAL);
   activeSessions.set(userId, session);
 
   // First loot immediately
@@ -207,7 +239,7 @@ function getSession(userId) {
   const session = activeSessions.get(userId);
   if (!session) return null;
   if (Date.now() > session.endTime) {
-    clearTimeout(session.autoLootTimer);
+    if (session.autoLootTimer) clearInterval(session.autoLootTimer);
     clearTimeout(session.timer);
     activeSessions.delete(userId);
     return null;
@@ -228,7 +260,7 @@ function killSession(userId) {
   const session = activeSessions.get(userId);
   if (!session) return null;
   clearTimeout(session.timer);
-  clearTimeout(session.autoLootTimer);
+  if (session.autoLootTimer) clearInterval(session.autoLootTimer);
   session.ended = true;
   activeSessions.delete(userId);
   return session;
@@ -237,22 +269,26 @@ function killSession(userId) {
 async function autoLoot(userId) {
   const session = getSession(userId);
   if (!session || session.ended) return;
-  
+
   const used = getUsedSlots(session.backpack);
   if (used >= session.maxSlots) {
     if (session.onLoot) {
       try { session.onLoot({ full: true, used, maxSlots: session.maxSlots }); } catch (_) {}
     }
-    clearTimeout(session.autoLootTimer);
-    session.autoLootTimer = null;
+    if (session.autoLootTimer) {
+      clearInterval(session.autoLootTimer);
+      session.autoLootTimer = null;
+    }
     return;
   }
 
   const item = await findRandomItem(session.mapId);
-  if (item.slots > session.maxSlots - used) return; // skip if too big
+  if (session.ended) return;
+  const currentUsed = getUsedSlots(session.backpack);
+  if (item.slots > session.maxSlots - currentUsed) return; // skip if too big
 
   session.backpack.push(item);
-  const newUsed = getUsedSlots(session.backpack);
+  const newUsed = currentUsed + item.slots;
 
   if (session.onLoot) {
     try {
@@ -270,11 +306,11 @@ async function autoLoot(userId) {
 
 async function loot(userId) {
   const session = getSession(userId);
-  if (!session) return { error: 'Bạn chưa vào map nào. Dùng `/scavenge start` hoặc `!scavenge <map>`.' };
+  if (!session) return { error: 'Bạn chưa vào map nào. Dùng `/scavenge start`.' };
 
   const used = getUsedSlots(session.backpack);
   if (used >= session.maxSlots) {
-    return { error: `Balo đã đầy (${session.maxSlots}/${session.maxSlots}). Dùng \`!scavenge end\` để kết thúc.` };
+    return { error: `Balo đã đầy (${session.maxSlots}/${session.maxSlots}). Dùng \`/scavenge end\` để kết thúc.` };
   }
 
   const enemy = checkDeath(session.mapId);
@@ -291,8 +327,11 @@ async function loot(userId) {
   }
 
   const item = await findRandomItem(session.mapId);
-  if (item.slots > session.maxSlots - used) {
-    return { error: `Vật phẩm này cần ${item.slots} ô nhưng balo chỉ còn ${session.maxSlots - used} ô trống.` };
+  if (session.ended) return { error: 'Session đã kết thúc.' };
+
+  const currentUsed = getUsedSlots(session.backpack);
+  if (item.slots > session.maxSlots - currentUsed) {
+    return { error: `Vật phẩm này cần ${item.slots} ô nhưng balo chỉ còn ${session.maxSlots - currentUsed} ô trống.` };
   }
 
   session.backpack.push(item);
@@ -300,9 +339,9 @@ async function loot(userId) {
   const timeLeft = Math.ceil((session.endTime - Date.now()) / 1000);
   return {
     item,
-    slot: getUsedSlots(session.backpack),
+    slot: currentUsed + item.slots,
     maxSlots: session.maxSlots,
-    used,
+    used: currentUsed,
     timeLeft,
     mapName: MAPS[session.mapId].name,
   };
@@ -314,18 +353,11 @@ async function endSession(userId) {
   if (session.ended) return { error: 'Session đã kết thúc.' };
 
   clearTimeout(session.timer);
-  if (session.autoLootTimer) clearTimeout(session.autoLootTimer);
+  if (session.autoLootTimer) clearInterval(session.autoLootTimer);
   session.ended = true;
   activeSessions.delete(userId);
 
-  await initStorage(userId);
-  let stored = 0;
-  let full = false;
-  for (const item of session.backpack) {
-    const result = await addItemToStorage(userId, item.name, item.tier, item.value);
-    if (result.error) { full = true; break; }
-    stored++;
-  }
+  const { stored, full } = await addItemsToStorage(userId, session.backpack);
 
   const totalValue = session.backpack.reduce((sum, item) => sum + item.value, 0);
   const map = MAPS[session.mapId];

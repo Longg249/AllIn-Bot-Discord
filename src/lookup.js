@@ -1,9 +1,14 @@
 const axios = require('axios');
 
+const http = axios.create({
+  timeout: 8000,
+  headers: { 'User-Agent': 'AllIn-Bot-Discord/1.0 (Discord Bot)' },
+});
+
 module.exports = {
   wiki: async (query) => {
     try {
-      const { data } = await axios.get(`https://vi.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);
+      const { data } = await http.get(`https://vi.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);
       if (data.type === 'disambiguation') {
         return `📚 **${query}** có nhiều nghĩa:\n${data.extract || 'Xem chi tiết tại trang Wikipedia.'}`;
       }
@@ -13,13 +18,16 @@ module.exports = {
       }
       return `❌ Không tìm thấy kết quả cho "${query}".`;
     } catch (err) {
+      if (err.response?.status === 404) {
+        return `❌ Không tìm thấy bài viết Wikipedia cho "${query}".`;
+      }
       return `❌ Lỗi tra cứu Wikipedia: ${err.message}`;
     }
   },
 
   define: async (word) => {
     try {
-      const { data } = await axios.get(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+      const { data } = await http.get(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
       if (!Array.isArray(data) || data.length === 0) {
         return `❌ Không tìm thấy từ "${word}".`;
       }
@@ -27,8 +35,8 @@ module.exports = {
       let msg = `📖 **${entry.word}**`;
       if (entry.phonetic) msg += ` (${entry.phonetic})`;
 
-      for (const meaning of entry.meanings.slice(0, 3)) {
-        const defs = meaning.definitions.slice(0, 2);
+      for (const meaning of (entry.meanings || []).slice(0, 3)) {
+        const defs = (meaning.definitions || []).slice(0, 2);
         for (const d of defs) {
           msg += `\n• *${meaning.partOfSpeech}*: ${d.definition}`;
           if (d.example) msg += `\n  _VD: ${d.example}_`;
@@ -36,13 +44,16 @@ module.exports = {
       }
       return msg;
     } catch (err) {
+      if (err.response?.status === 404) {
+        return `❌ Không tìm thấy từ "${word}".`;
+      }
       return `❌ Lỗi tra từ điển: ${err.message}`;
     }
   },
 
   search: async (query) => {
     try {
-      const { data } = await axios.get(`https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`);
+      const { data } = await http.get(`https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`);
 
       let msg = `🔍 **Kết quả tìm kiếm cho:** ${query}\n`;
 
@@ -51,18 +62,17 @@ module.exports = {
         if (data.AbstractURL) msg += `\n🔗 ${data.AbstractURL}`;
       }
 
-      if (data.RelatedTopics && data.RelatedTopics.length > 0) {
+      const topics = (data.RelatedTopics || []).flatMap(t => (t.Text ? [t] : (t.Topics || []).filter(sub => sub.Text)));
+      if (topics.length > 0) {
         const count = data.AbstractText ? 3 : 5;
         msg += `\n\n**Liên quan:**`;
-        for (const topic of data.RelatedTopics.slice(0, count)) {
-          if (topic.Text) {
-            const text = topic.Text.length > 200 ? topic.Text.slice(0, 200) + '...' : topic.Text;
-            msg += `\n• ${text}`;
-          }
+        for (const topic of topics.slice(0, count)) {
+          const text = topic.Text.length > 200 ? topic.Text.slice(0, 200) + '...' : topic.Text;
+          msg += `\n• ${text}`;
         }
       }
 
-      if (!data.AbstractText && (!data.RelatedTopics || data.RelatedTopics.length === 0)) {
+      if (!data.AbstractText && topics.length === 0) {
         msg += '\n*(Không có kết quả nổi bật)*';
       }
 

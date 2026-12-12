@@ -2,7 +2,13 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const fs = require('fs');
 const path = require('path');
 
-const SYSTEM_PROMPT = fs.readFileSync(path.join(__dirname, '..', 'prompts', 'saeed-system.txt'), 'utf-8');
+const promptPath = path.join(__dirname, '..', 'prompts', 'saeed-system.txt');
+let SYSTEM_PROMPT = '';
+try {
+  SYSTEM_PROMPT = fs.readFileSync(promptPath, 'utf-8');
+} catch (err) {
+  console.error('[AI] Failed to load system prompt:', err.message);
+}
 
 let genAI, model;
 const getModel = () => {
@@ -26,17 +32,23 @@ module.exports = {
       return `Lũ khốn kiếp! Nhìn cái cách Morocco bị biến thành bãi rác chiến trường, máu trong tao chỉ chực sôi lên. Tụi mày có hiểu cảm giác nhìn sa mạc thiêng liêng của tổ tiên bị bom đạn cày xới không?`;
     }
 
-    if (!chatHistory.has(userId)) {
-      if (chatHistory.size >= MAX_USERS) {
-        const firstKey = chatHistory.keys().next().value;
-        chatHistory.delete(firstKey);
-      }
-      chatHistory.set(userId, []);
-    }
-    const history = chatHistory.get(userId);
-
     if (!process.env.GEMINI_API_KEY) {
       return 'Bot chua duoc cau hinh GEMINI_API_KEY.';
+    }
+
+    let history;
+    if (chatHistory.has(userId)) {
+      history = chatHistory.get(userId);
+      // Refresh LRU order
+      chatHistory.delete(userId);
+      chatHistory.set(userId, history);
+    } else {
+      if (chatHistory.size >= MAX_USERS) {
+        const oldestKey = chatHistory.keys().next().value;
+        chatHistory.delete(oldestKey);
+      }
+      history = [];
+      chatHistory.set(userId, history);
     }
 
     const chat = getModel().startChat({

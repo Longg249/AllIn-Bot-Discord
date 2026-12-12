@@ -278,10 +278,10 @@ const MAX_RETRIES = 3;
 
 async function deployCommands() {
   if (!process.env.DISCORD_TOKEN || !process.env.CLIENT_ID) {
-    console.error('Thieu DISCORD_TOKEN hoac CLIENT_ID trong .env');
-    process.exit(1);
+    throw new Error('Thieu DISCORD_TOKEN hoac CLIENT_ID trong .env');
   }
   const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  let lastError;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       console.log(`Dang dang ky ${commands.length} slash commands (lan ${attempt}/${MAX_RETRIES})...`);
@@ -292,6 +292,7 @@ async function deployCommands() {
       console.log('Da dang ky thanh cong slash commands!');
       return;
     } catch (error) {
+      lastError = error;
       console.error(`Loi dang ky commands (lan ${attempt}):`, error.message);
       if (attempt < MAX_RETRIES) {
         console.log(`Thu lai sau ${RETRY_DELAY_MS / 1000}s...`);
@@ -299,12 +300,14 @@ async function deployCommands() {
       }
     }
   }
-  console.error('That bai sau nhieu lan thu.');
-  process.exit(1);
+  throw new Error(`That bai dang ky slash commands sau ${MAX_RETRIES} lan thu: ${lastError?.message || 'Unknown error'}`);
 }
 
 if (require.main === module) {
-  deployCommands();
+  deployCommands().catch((err) => {
+    console.error(err.message);
+    process.exit(1);
+  });
 }
 
 module.exports = { commands, deployCommands };

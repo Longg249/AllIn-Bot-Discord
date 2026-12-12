@@ -1,14 +1,25 @@
-const sqlite3 = require('sqlite3').verbose();
+const sqlite3 = require('sqlite3');
 const path = require('path');
+const { onCleanup } = require('./restart');
 
 const DB_PATH = path.join(__dirname, '..', 'game.db');
 const db = new sqlite3.Database(DB_PATH);
 
-db.run('PRAGMA journal_mode=WAL', () => {});
+db.serialize(() => {
+  db.run('PRAGMA journal_mode = WAL');
+  db.run('PRAGMA synchronous = NORMAL');
+  db.run('PRAGMA busy_timeout = 5000');
+});
 
 const CURRENCY_NAME = 'Tekniq Alloy';
 const CURRENCY_ICON = 'https://assetsdelivery.eldorado.gg/v7/_assets_/predefined-offers/v8/233/delta-force-ta.png';
 const STARTING_BALANCE = 10000;
+const STORAGE_UPGRADES = {
+  100: { next: 150, cost: 5000 },
+  150: { next: 200, cost: 15000 },
+};
+
+const sellLocks = new Set();
 
 const run = (sql, params = []) => {
   return new Promise((resolve, reject) => {
@@ -71,9 +82,22 @@ const SCHEMA = [
     channel_id TEXT, message TEXT NOT NULL,
     remind_at INTEGER NOT NULL, created_at INTEGER NOT NULL, notified INTEGER DEFAULT 0
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_storage_items_user_sold ON storage_items (user_id, sold, acquired_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders (notified, remind_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_user_scores_points ON user_scores (points DESC)`,
 ];
 
-const init = Promise.all(SCHEMA.map(sql => run(sql)));
+const init = (async () => {
+  for (const sql of SCHEMA) {
+    await run(sql);
+  }
+})().catch((err) => {
+  console.error('[Database] Schema init failed:', err.message);
+});
+
+onCleanup(() => new Promise((resolve) => {
+  db.close(() => resolve());
+}));
 
 module.exports = {
   getGameState: (channelId) => {
@@ -99,7 +123,7 @@ module.exports = {
   },
   updateGameState: async (channelId, lastWord, lastUserId) => {
     await run('UPDATE game_state SET last_word = ?, last_user_id = ? WHERE channel_id = ?', [lastWord, lastUserId, channelId]);
-    await run('INSERT INTO used_words (channel_id, word) VALUES (?, ?)', [channelId, lastWord.toLowerCase()]);
+    await run('INSERT OR IGNORE INTO used_words (channel_id, word) VALUES (?, ?)', [channelId, lastWord.toLowerCase()]);
   },
   isWordUsed: async (channelId, word) => {
     const row = await get('SELECT 1 FROM used_words WHERE channel_id = ? AND word = ?', [channelId, word.toLowerCase()]);
@@ -130,10 +154,12 @@ module.exports = {
     `, [userId, username, amount, now, amount, now, username]);
   },
   deposit: async (userId, amount) => {
-    await run('UPDATE user_scores SET points = points - ?, bank = bank + ? WHERE user_id = ? AND points >= ?', [amount, amount, userId, amount]);
+    const res = await run('UPDATE user_scores SET points = points - ?, bank = bank + ? WHERE user_id = ? AND points >= ?', [amount, amount, userId, amount]);
+    return res.changes > 0;
   },
   withdraw: async (userId, amount) => {
-    await run('UPDATE user_scores SET points = points + ?, bank = bank - ? WHERE user_id = ? AND bank >= ?', [amount, amount, userId, amount]);
+    const res = await run('UPDATE user_scores SET points = points + ?, bank = bank - ? WHERE user_id = ? AND bank >= ?', [amount, amount, userId, amount]);
+    return res.changes > 0;
   },
   takeLoan: async (userId, username, amount) => {
     const now = Date.now();
@@ -147,7 +173,8 @@ module.exports = {
     `, [userId, username, amount, amount, now, amount, amount, now]);
   },
   payback: async (userId, amount) => {
-    await run('UPDATE user_scores SET points = points - ?, loan = loan - ? WHERE user_id = ? AND points >= ?', [amount, amount, userId, amount]);
+    const res = await run('UPDATE user_scores SET points = points - ?, loan = loan - ? WHERE user_id = ? AND points >= ? AND loan >= ?', [amount, amount, userId, amount, amount]);
+    return res.changes > 0;
   },
   getUserScore: (userId) => {
     return get('SELECT points FROM user_scores WHERE user_id = ?', [userId]);
@@ -173,54 +200,78 @@ module.exports = {
   getStorageItems: async (userId, sold = 0) => {
     return all('SELECT * FROM storage_items WHERE user_id = ? AND sold = ? ORDER BY acquired_at DESC', [userId, sold]);
   },
+  getSoldItemsCount: async (userId) => {
+    const row = await get('SELECT COUNT(*) as cnt FROM storage_items WHERE user_id = ? AND sold = 1', [userId]);
+    return row ? row.cnt : 0;
+  },
   getStorageItem: async (itemId, userId) => {
     return get('SELECT * FROM storage_items WHERE id = ? AND user_id = ?', [itemId, userId]);
   },
   addItemToStorage: async (userId, name, tier, value) => {
-    const info = await get('SELECT * FROM user_storage WHERE user_id = ?', [userId]);
-    if (!info) {
-      await run('INSERT INTO user_storage (user_id, capacity) VALUES (?, 100)', [userId]);
-    }
+    await run('INSERT OR IGNORE INTO user_storage (user_id, capacity) VALUES (?, 100)', [userId]);
+    const info = await get('SELECT capacity FROM user_storage WHERE user_id = ?', [userId]);
+    const capacity = info?.capacity || 100;
     const count = await get('SELECT COUNT(*) as cnt FROM storage_items WHERE user_id = ? AND sold = 0', [userId]);
-    if (count && count.cnt >= (info?.capacity || 100)) {
-      return { error: 'Kho đã đầy!', capacity: info?.capacity || 100 };
+    if (count && count.cnt >= capacity) {
+      return { error: 'Kho đã đầy!', capacity };
     }
     await run('INSERT INTO storage_items (user_id, name, tier, value, acquired_at) VALUES (?, ?, ?, ?, ?)', [userId, name, tier, value, Date.now()]);
     return { ok: true };
   },
+  addItemsToStorage: async (userId, items) => {
+    if (!items || items.length === 0) return { stored: 0, full: false };
+    await run('INSERT OR IGNORE INTO user_storage (user_id, capacity) VALUES (?, 100)', [userId]);
+    const [info, count] = await Promise.all([
+      get('SELECT capacity FROM user_storage WHERE user_id = ?', [userId]),
+      get('SELECT COUNT(*) as cnt FROM storage_items WHERE user_id = ? AND sold = 0', [userId]),
+    ]);
+    const capacity = info?.capacity || 100;
+    const available = Math.max(0, capacity - (count?.cnt || 0));
+    const toStore = items.slice(0, available);
+    const now = Date.now();
+    for (const item of toStore) {
+      await run(
+        'INSERT INTO storage_items (user_id, name, tier, value, acquired_at) VALUES (?, ?, ?, ?, ?)',
+        [userId, item.name, item.tier, item.value, now]
+      );
+    }
+    return { stored: toStore.length, full: toStore.length < items.length };
+  },
   sellItem: async (itemId, userId) => {
-    const item = await get('SELECT * FROM storage_items WHERE id = ? AND user_id = ? AND sold = 0', [itemId, userId]);
+    const item = await get('SELECT id, value FROM storage_items WHERE id = ? AND user_id = ? AND sold = 0', [itemId, userId]);
     if (!item) return { error: 'Không tìm thấy vật phẩm.' };
-    await run('UPDATE storage_items SET sold = 1 WHERE id = ?', [itemId]);
+    const res = await run('UPDATE storage_items SET sold = 1 WHERE id = ? AND user_id = ? AND sold = 0', [itemId, userId]);
+    if (res.changes === 0) return { error: 'Vật phẩm này đã được bán.' };
     return { value: item.value };
   },
   sellAllItems: async (userId) => {
-    const items = await all('SELECT * FROM storage_items WHERE user_id = ? AND sold = 0', [userId]);
-    if (items.length === 0) return { error: 'Kho trống, không có gì để bán.' };
-    const total = items.reduce((sum, item) => sum + item.value, 0);
-    await run('UPDATE storage_items SET sold = 1 WHERE user_id = ? AND sold = 0', [userId]);
-    return { total, count: items.length };
+    if (sellLocks.has(userId)) return { error: 'Đang xử lý giao dịch bán đồ trước đó, vui lòng thử lại.' };
+    sellLocks.add(userId);
+    try {
+      const row = await get('SELECT COALESCE(SUM(value), 0) as total, COUNT(*) as count FROM storage_items WHERE user_id = ? AND sold = 0', [userId]);
+      if (!row || row.count === 0) return { error: 'Kho trống, không có gì để bán.' };
+      await run('UPDATE storage_items SET sold = 1 WHERE user_id = ? AND sold = 0', [userId]);
+      return { total: row.total, count: row.count };
+    } finally {
+      sellLocks.delete(userId);
+    }
   },
   upgradeStorage: async (userId) => {
-    const info = await get('SELECT * FROM user_storage WHERE user_id = ?', [userId]);
-    if (!info) {
-      await run('INSERT INTO user_storage (user_id, capacity) VALUES (?, 100)', [userId]);
-      return { capacity: 100, cost: 0 };
-    }
-    const current = info.capacity;
+    await run('INSERT OR IGNORE INTO user_storage (user_id, capacity) VALUES (?, 100)', [userId]);
+    const info = await get('SELECT capacity FROM user_storage WHERE user_id = ?', [userId]);
+    const current = info?.capacity || 100;
     if (current >= 200) return { error: 'Kho đã đạt cấp tối đa (200 ô).' };
-    const upgrades = { 100: { next: 150, cost: 5000 }, 150: { next: 200, cost: 15000 } };
-    const upgrade = upgrades[current];
+    const upgrade = STORAGE_UPGRADES[current];
     if (!upgrade) return { error: 'Cấp độ không hợp lệ.' };
     return { capacity: current, nextCapacity: upgrade.next, cost: upgrade.cost };
   },
   applyUpgradeStorage: async (userId) => {
-    const info = await get('SELECT * FROM user_storage WHERE user_id = ?', [userId]);
+    const info = await get('SELECT capacity FROM user_storage WHERE user_id = ?', [userId]);
     const current = info?.capacity || 100;
-    const upgrades = { 100: { next: 150, cost: 5000 }, 150: { next: 200, cost: 15000 } };
-    const upgrade = upgrades[current];
+    const upgrade = STORAGE_UPGRADES[current];
     if (!upgrade) return { error: 'Không thể nâng cấp thêm.' };
-    await run('UPDATE user_storage SET capacity = ? WHERE user_id = ?', [upgrade.next, userId]);
+    const res = await run('UPDATE user_storage SET capacity = ? WHERE user_id = ? AND capacity = ?', [upgrade.next, userId, current]);
+    if (res.changes === 0) return { error: 'Kho đã được nâng cấp trước đó.' };
     return { capacity: upgrade.next, cost: upgrade.cost };
   },
   getStorageValue: async (userId) => {
@@ -232,10 +283,11 @@ module.exports = {
     return row ? row.count : 0;
   },
   getRandomDFItem: async () => {
-    return get('SELECT * FROM df_items ORDER BY RANDOM() LIMIT 1');
+    return get('SELECT * FROM df_items LIMIT 1 OFFSET (ABS(RANDOM()) % MAX((SELECT COUNT(*) FROM df_items), 1))');
   },
   CURRENCY_NAME,
   CURRENCY_ICON,
+  ready: init,
   run,
   all,
   get,

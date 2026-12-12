@@ -1,54 +1,63 @@
 const { isValidWord } = require('../api');
 const { updateGameState, isWordUsed, addPoints, CURRENCY_NAME } = require('../database');
 
+const inFlightChannels = new Set();
+
+const getSyllables = (word) => word.trim().toLowerCase().split(/\s+/);
+
 const isValidChain = (prevWord, nextWord) => {
   if (!prevWord) return true;
-  const prevSyllables = prevWord.trim().toLowerCase().split(/\s+/);
-  const nextSyllables = nextWord.trim().toLowerCase().split(/\s+/);
-  const lastSyllableOfPrev = prevSyllables[prevSyllables.length - 1];
-  const firstSyllableOfNext = nextSyllables[0];
-  return lastSyllableOfPrev === firstSyllableOfNext;
+  const prevSyllables = getSyllables(prevWord);
+  const nextSyllables = getSyllables(nextWord);
+  return prevSyllables[prevSyllables.length - 1] === nextSyllables[0];
 };
 
 module.exports = {
   handleMessage: async (message, state, tools) => {
-    const { content, clearTimer, setTimer } = tools;
-    
+    const { content, setTimer } = tools;
+
     // Ignore global bot commands
     if (content.startsWith('!')) return;
 
-    if (state.last_word === null) {
-      const valid = await isValidWord(content);
-      if (valid) {
-        await updateGameState(message.channel.id, content, message.author.id);
-        setTimer(message.channel.id);
-        message.reply(`✅ "${content}" hợp lệ! Tiếp theo: bắt đầu bằng "${content.split(/\s+/).pop()}". Bạn có 15s.`);
-      } else {
-        message.reply(`❌ "${content}" không phải là một từ tiếng Việt hợp lệ.`);
-      }
-    } else {
-      if (isValidChain(state.last_word, content)) {
-        if (await isWordUsed(message.channel.id, content)) {
-          message.reply(`❌ "${content}" đã được sử dụng rồi.`);
+    const channelId = message.channel.id;
+    if (inFlightChannels.has(channelId)) return;
+    inFlightChannels.add(channelId);
+
+    try {
+      const word = content.replace(/\s+/g, ' ').trim();
+      const isFirstWord = state.last_word === null;
+
+      if (!isFirstWord) {
+        if (!isValidChain(state.last_word, word)) {
+          const prevSyllables = getSyllables(state.last_word);
+          const lastSyllable = prevSyllables[prevSyllables.length - 1];
+          await message.reply(`❌ "${word}" không nối được với "${state.last_word}". Từ phải bắt đầu bằng "${lastSyllable}". Hãy thử lại!`);
           return;
         }
-        const valid = await isValidWord(content);
-        if (valid) {
-          await updateGameState(message.channel.id, content, message.author.id);
-          await addPoints(message.author.id, message.author.username, 100);
-          
-          clearTimer(message.channel.id);
-          setTimer(message.channel.id);
-
-          message.reply(`✅ "${content}" hợp lệ! +100 ${CURRENCY_NAME}. Tiếp theo: bắt đầu bằng "${content.split(/\s+/).pop()}". Bạn có 15s.`);
-        } else {
-          message.reply(`❌ "${content}" không phải là một từ tiếng Việt hợp lệ.`);
+        if (await isWordUsed(channelId, word)) {
+          await message.reply(`❌ "${word}" đã được sử dụng rồi.`);
+          return;
         }
-      } else {
-        const prevSyllables = state.last_word.trim().toLowerCase().split(/\s+/);
-        const lastSyllable = prevSyllables[prevSyllables.length - 1];
-        message.reply(`❌ "${content}" không nối được với "${state.last_word}". Từ phải bắt đầu bằng "${lastSyllable}". Hãy thử lại!`);
       }
+
+      const valid = await isValidWord(word);
+      if (!valid) {
+        await message.reply(`❌ "${word}" không phải là một từ tiếng Việt hợp lệ.`);
+        return;
+      }
+
+      await updateGameState(channelId, word, message.author.id);
+      if (!isFirstWord) {
+        await addPoints(message.author.id, message.author.username, 100);
+      }
+
+      setTimer(channelId);
+
+      const nextSyllable = word.split(/\s+/).pop();
+      const rewardText = isFirstWord ? '' : ` +100 ${CURRENCY_NAME}.`;
+      await message.reply(`✅ "${word}" hợp lệ!${rewardText} Tiếp theo: bắt đầu bằng "${nextSyllable}". Bạn có 15s.`);
+    } finally {
+      inFlightChannels.delete(channelId);
     }
   }
 };

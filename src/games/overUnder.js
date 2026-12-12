@@ -17,6 +17,8 @@ const rollDice = () => {
 const formatDiceEmojis = (dice) => dice.map(d => DICE_EMOJIS[d - 1]).join(' ');
 
 const userBets = new Map();
+const inFlightBets = new Set();
+const MAX_USER_BETS = 1000;
 const DEFAULT_BET = 1000;
 
 function getUserBet(userId, channelId) {
@@ -26,6 +28,11 @@ function getUserBet(userId, channelId) {
 
 function setUserBet(userId, channelId, amount) {
   const key = `${userId}:${channelId}`;
+  if (userBets.has(key)) {
+    userBets.delete(key);
+  } else if (userBets.size >= MAX_USER_BETS) {
+    userBets.delete(userBets.keys().next().value);
+  }
   userBets.set(key, amount);
 }
 
@@ -61,41 +68,55 @@ async function checkBalanceAndFund(userId, username, betAmount) {
 }
 
 async function executeBet(userId, username, betAmount, command, replyFn, editReplyFn, opts = {}) {
-  setUserBet(userId, opts.channelId || 0, betAmount);
-
-  const check = await checkBalanceAndFund(userId, username, betAmount);
-  if (!check.ok) {
-    await replyFn(check.msg);
+  if (inFlightBets.has(userId)) {
+    await replyFn('⏳ Đang xử lý lượt cược trước đó, vui lòng chờ chút...', true);
     return;
   }
+  inFlightBets.add(userId);
+  try {
+    setUserBet(userId, opts.channelId || 0, betAmount);
 
-  await replyFn('🎲 Đang lắc xí ngầu...');
-  await new Promise(resolve => setTimeout(resolve, 800));
+    const check = await checkBalanceAndFund(userId, username, betAmount);
+    if (!check.ok) {
+      await replyFn(check.msg, true);
+      return;
+    }
 
-  const { dice, total, result } = rollDice();
-  const isWin = (command === '!over' && result === 'over') || (command === '!under' && result === 'under');
+    await replyFn('🎲 Đang lắc xí ngầu...', false);
+    await new Promise(resolve => setTimeout(resolve, 800));
 
-  await addPoints(userId, username, isWin ? betAmount : -betAmount);
-  await editReplyFn(
-    `🎲 Kết quả: **${formatDiceEmojis(dice)}** = **${total}** (**${result.toUpperCase()}**)\n${isWin ? `✅ Chúc mừng! Bạn đã thắng **${betAmount} ${CURRENCY_NAME}**.` : `❌ Rất tiếc! Bạn đã thua **${betAmount} ${CURRENCY_NAME}**.`}`
-  );
+    const { dice, total, result } = rollDice();
+    const isWin = (command === '!over' && result === 'over') || (command === '!under' && result === 'under');
+
+    await addPoints(userId, username, isWin ? betAmount : -betAmount);
+    await editReplyFn(
+      `🎲 Kết quả: **${formatDiceEmojis(dice)}** = **${total}** (**${result.toUpperCase()}**)\n${isWin ? `✅ Chúc mừng! Bạn đã thắng **${betAmount.toLocaleString()} ${CURRENCY_NAME}**.` : `❌ Rất tiếc! Bạn đã thua **${betAmount.toLocaleString()} ${CURRENCY_NAME}**.`}`
+    );
+  } finally {
+    inFlightBets.delete(userId);
+  }
 }
 
 module.exports = {
   handleMessage: async (message, state, command, args) => {
     if (command === '!over' || command === '!under') {
-      const bet = parseInt(args[1]);
+      const bet = parseInt(args[1], 10);
       if (isNaN(bet) || bet < 100 || bet > 100000 || bet % 100 !== 0) {
-        message.reply(`❌ Mức cược từ 100 đến 100,000 ${CURRENCY_NAME} và phải là bội số của 100.`);
+        await message.reply(`❌ Mức cược từ 100 đến 100,000 ${CURRENCY_NAME} và phải là bội số của 100.`);
         return true;
       }
+      let replyMsg = null;
       await executeBet(
         message.author.id, message.author.username, bet, command,
-        (msg) => message.reply(msg),
+        async (msg) => { replyMsg = await message.reply(msg); },
         async (msg) => {
-          const m = await message.reply('🎲 Đang lắc xí ngầu...');
-          await m.edit({ content: msg, components: getBetButtons() });
-        }
+          if (replyMsg) {
+            await replyMsg.edit({ content: msg, components: getBetButtons() });
+          } else {
+            await message.reply({ content: msg, components: getBetButtons() });
+          }
+        },
+        { channelId: message.channel.id }
       );
       return true;
     }
@@ -104,18 +125,15 @@ module.exports = {
 
   handleInteraction: async (interaction, data) => {
     const [action, amountStr] = data.split('_');
-    const betAmount = parseInt(amountStr) || getUserBet(interaction.user.id, interaction.channelId);
+    const parsedAmount = parseInt(amountStr, 10);
+    const betAmount = (!isNaN(parsedAmount) && parsedAmount >= 100 && parsedAmount <= 100000 && parsedAmount % 100 === 0)
+      ? parsedAmount
+      : getUserBet(interaction.user.id, interaction.channelId);
     const command = action === 'over' ? '!over' : '!under';
-
-    const check = await checkBalanceAndFund(interaction.user.id, interaction.user.username, betAmount);
-    if (!check.ok) {
-      await interaction.reply({ content: check.msg, ephemeral: true });
-      return;
-    }
 
     await executeBet(
       interaction.user.id, interaction.user.username, betAmount, command,
-      (msg) => interaction.reply(msg),
+      (msg, ephemeral) => interaction.reply({ content: msg, ephemeral: !!ephemeral }),
       (msg) => interaction.editReply({ content: msg, components: getBetButtons() }),
       { channelId: interaction.channelId }
     );
@@ -127,19 +145,20 @@ module.exports = {
 
     const state = await getGameState(channelId);
     if (!state || !state.is_active || state.game_type !== 'over-under') {
-      await interaction.reply('❌ Không có game Tài Xỉu nào đang hoạt động ở kênh này.');
+      await interaction.reply({ content: '❌ Không có game Tài Xỉu nào đang hoạt động ở kênh này.', ephemeral: true });
       return;
     }
 
     if (bet < 100 || bet > 100000 || bet % 100 !== 0) {
-      await interaction.reply(`❌ Mức cược từ 100 đến 100,000 ${CURRENCY_NAME} và phải là bội số của 100.`);
+      await interaction.reply({ content: `❌ Mức cược từ 100 đến 100,000 ${CURRENCY_NAME} và phải là bội số của 100.`, ephemeral: true });
       return;
     }
 
     await executeBet(
       interaction.user.id, interaction.user.username, bet, command,
-      (msg, ephemeral) => interaction.reply({ content: msg, ephemeral }),
-      (msg) => interaction.editReply({ content: msg, components: getBetButtons() })
+      (msg, ephemeral) => interaction.reply({ content: msg, ephemeral: !!ephemeral }),
+      (msg) => interaction.editReply({ content: msg, components: getBetButtons() }),
+      { channelId }
     );
   },
 
