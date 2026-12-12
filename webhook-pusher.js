@@ -4,10 +4,12 @@ const Parser = require('rss-parser');
 require('dotenv').config();
 const { CHANNELS } = require('./src/config');
 
-const parser = new Parser({
-  timeout: 10000,
-  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/91.0.4472.124 Safari/537.36' }
-});
+const parser = new Parser();
+
+const RSS_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Accept': 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+};
 
 const http = axios.create();
 const applyAxiosRetry = axiosRetry.default || axiosRetry;
@@ -15,6 +17,9 @@ applyAxiosRetry(http, { retries: 2, retryDelay: axiosRetry.exponentialDelay });
 
 const WEBHOOK_BASE = process.env.WEBHOOK_URL || `http://localhost:${process.env.WEBHOOK_PORT || 3000}`;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+
+const MAX_SENT_LINKS = 200;
+const sentNewsLinks = new Set();
 
 function authHeader() {
   return WEBHOOK_SECRET ? { Authorization: 'Bearer ' + WEBHOOK_SECRET } : {};
@@ -28,32 +33,94 @@ function shuffleInPlace(arr) {
   return arr;
 }
 
-// ─── Tin tức (Lọc nguồn lỗi) ───
+function sanitizeTitle(title) {
+  return String(title || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .trim();
+}
+
+function rememberLinks(items) {
+  for (const item of items) {
+    if (!item.link) continue;
+    sentNewsLinks.delete(item.link);
+    sentNewsLinks.add(item.link);
+    while (sentNewsLinks.size > MAX_SENT_LINKS) {
+      sentNewsLinks.delete(sentNewsLinks.values().next().value);
+    }
+  }
+}
+
+function formatNewsMessage(items) {
+  const lines = items.map(item => {
+    const title = sanitizeTitle(item.title);
+    const sourceTag = item.source ? ` — *${item.source}*` : '';
+    return `• [${title}](<${item.link}>)${sourceTag}`;
+  });
+  const msg = `📰 **TIN TỨC MỚI CẬP NHẬT**\n${lines.join('\n')}`;
+  return msg.length > 1950 ? msg.slice(0, 1950) + '...' : msg;
+}
+
+// ─── Tin tức (Nguồn RSS hoạt động ổn định) ───
 const NEWS_SOURCES = [
-  { name: 'VnExpress', url: 'https://vnexpress.net/rss/tin-moi-nhat.rss' },
   { name: 'Tuổi Trẻ', url: 'https://tuoitre.vn/rss/tin-moi-nhat.rss' },
   { name: 'Thanh Niên', url: 'https://thanhnien.vn/rss/home.rss' },
   { name: 'Dân Trí', url: 'https://dantri.com.vn/rss/tin-moi-nhat.rss' },
-  { name: 'Công Nghệ', url: 'https://vnexpress.net/rss/so-hoa.rss' },
+  { name: 'VietNamNet', url: 'https://vietnamnet.vn/rss/thoi-su.rss' },
+  { name: 'GenK', url: 'https://genk.vn/rss/home.rss' },
+  { name: 'CafeF', url: 'https://cafef.vn/home.rss' },
 ];
 
-async function fetchNews() {
+async function fetchNews(opts = {}) {
+  const limit = opts.limit || 5;
+  const dedupe = opts.dedupe !== false;
   console.log('📡 Đang lấy tin tức RSS...');
+
   const results = await Promise.all(NEWS_SOURCES.map(async (source) => {
     try {
-      const feed = await parser.parseURL(source.url);
-      return feed.items.slice(0, 2).map(item => ({
-        title: item.title,
-        link: item.link,
-        source: source.name
-      }));
+      const res = await http.get(source.url, {
+        timeout: 8000,
+        responseType: 'text',
+        headers: RSS_HEADERS,
+      });
+      const feed = await parser.parseString(res.data);
+      return (feed.items || [])
+        .map(item => ({
+          title: sanitizeTitle(item.title),
+          link: (item.link || '').trim(),
+          source: source.name,
+        }))
+        .filter(item => item.title && /^https?:\/\//i.test(item.link))
+        .slice(0, 5);
     } catch (e) {
-      console.error(`⚠️ Bỏ qua RSS ${source.name}: Định dạng không hỗ trợ`);
+      const reason = e.response?.status ? `HTTP ${e.response.status}` : (e.code || e.message);
+      console.error(`⚠️ Bỏ qua RSS ${source.name}: ${reason}`);
       return [];
     }
   }));
-  const flat = results.flat();
-  return shuffleInPlace(flat).slice(0, 5);
+
+  // Deduplicate by link within batch
+  const uniqueMap = new Map();
+  for (const item of results.flat()) {
+    if (!uniqueMap.has(item.link)) {
+      uniqueMap.set(item.link, item);
+    }
+  }
+  const allItems = Array.from(uniqueMap.values());
+  if (allItems.length === 0) return [];
+
+  let picked;
+  if (dedupe) {
+    const fresh = shuffleInPlace(allItems.filter(item => !sentNewsLinks.has(item.link)));
+    const seen = shuffleInPlace(allItems.filter(item => sentNewsLinks.has(item.link)));
+    picked = [...fresh, ...seen].slice(0, limit);
+    rememberLinks(picked);
+  } else {
+    picked = shuffleInPlace(allItems).slice(0, limit);
+  }
+
+  return picked;
 }
 
 // ─── Tỷ giá ───
@@ -121,11 +188,9 @@ async function pushAll() {
   const tasks = [];
 
   if (news.length > 0) {
-    const textNews = news.map(item => `• [${item.title}](<${item.link}>)`).join('\n');
     tasks.push(push('/webhook/news', {
-      channel: CHANNELS.NEWS,
       items: news,
-      content: `📰 **TIN TỨC MỚI CẬP NHẬT**\n${textNews}`
+      content: formatNewsMessage(news),
     }));
   }
 
@@ -137,7 +202,7 @@ async function pushAll() {
   if (combined) {
     tasks.push(push('/webhook/finance', {
       channel: CHANNELS.FINANCE_PUSH,
-      content: combined + '\n\n*🔔 Cập nhật tự động mỗi 2 giờ*'
+      content: combined + '\n\n*🔔 Cập nhật tự động hàng giờ*'
     }));
   }
 
@@ -160,4 +225,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { pushAll, push, fetchNews, fetchExchangeRate, fetchCrypto, fetchFuel };
+module.exports = { pushAll, push, fetchNews, formatNewsMessage, fetchExchangeRate, fetchCrypto, fetchFuel };

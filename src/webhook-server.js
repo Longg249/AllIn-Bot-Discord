@@ -147,30 +147,38 @@ async function handleNewsWebhook(client, data) {
     if (content) {
       msg = content;
     } else {
-      msg = '**TIN TUC MOI NHAT**\n\n';
+      msg = '📰 **TIN TỨC MỚI NHẤT**\n\n';
       items.forEach((item, i) => {
-        msg += `${i + 1}. [${item.title}](${item.link})`;
-        if (item.source) msg += ` - *${item.source}*`;
+        const title = String(item.title || '').replace(/\s+/g, ' ').replace(/\[/g, '(').replace(/\]/g, ')').trim();
+        msg += `${i + 1}. [${title}](<${item.link}>)`;
+        if (item.source) msg += ` — *${item.source}*`;
         msg += '\n';
       });
     }
   } else if (content) {
     msg = content;
-    dataStore.setNews([{ title: 'Cap nhat tin tuc', link: '#' }]);
+    dataStore.setNews([{ title: 'Cập nhật tin tức', link: '#' }]);
   } else {
     throw new Error('Need items[] or content string');
   }
 
+  if (msg.length > 1950) {
+    msg = msg.slice(0, 1950) + '...';
+  }
+
+  let sent = 0;
   try {
     if (channel) {
       await sendToChannel(client, channel, msg);
+      sent = 1;
     } else {
       const subs = await getNewsSubscriptions();
       for (const sub of subs) {
         try {
           await sendToChannel(client, sub.channel_id, msg);
+          sent++;
         } catch (e) {
-          console.error(`News webhook: failed to send to ${sub.channel_id}:`, e);
+          console.error(`News webhook: failed to send to ${sub.channel_id}:`, e.message);
         }
       }
     }
@@ -178,7 +186,7 @@ async function handleNewsWebhook(client, data) {
     console.error('News webhook error:', err);
     throw err;
   }
-  return { ok: true };
+  return { ok: true, sent };
 }
 
 async function handleFinanceWebhook(client, data) {

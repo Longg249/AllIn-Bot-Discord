@@ -7,6 +7,7 @@ const ai = require('./ai');
 const lookup = require('./lookup');
 const reminders = require('./reminders');
 const { CHANNELS } = require('./config');
+const { fetchNews, formatNewsMessage } = require('../webhook-pusher');
 
 const slotGame = require('./games/slot');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
@@ -222,7 +223,7 @@ async function handleHelp(interaction) {
     `- \`/define <từ>\`: Tra từ điển tiếng Anh.\n` +
     `- \`/search <từ khóa>\`: Tìm kiếm thông tin trên web.\n\n` +
     `📊 **Tin Tức & Thị Trường:**\n` +
-    `- \`/news status:on/off\`: Bật/tắt nhận tin tức.\n` +
+    `- \`/news [now/on/off]\`: Xem tin mới nhất hoặc bật/tắt nhận tin hàng giờ.\n` +
     `- \`/crypto\`: Xem giá tiền điện tử.\n` +
     `- \`/gold\`: Xem giá vàng các loại.\n` +
     `- \`/xang\`: Xem giá xăng dầu Petrolimex.\n` +
@@ -486,14 +487,39 @@ async function handlePayback(interaction) {
 }
 
 async function handleNews(interaction) {
-  const status = interaction.options.getString('status');
+  const status = interaction.options.getString('status') || 'now';
   if (status === 'on') {
     await subscribeNews(interaction.channelId);
     await interaction.reply('🔔 Đã đăng ký nhận tin tức hàng giờ tại kênh này!');
-  } else {
+    return;
+  }
+  if (status === 'off') {
     await unsubscribeNews(interaction.channelId);
     await interaction.reply('🔕 Đã hủy đăng ký nhận tin tức tại kênh này.');
+    return;
   }
+
+  await interaction.deferReply();
+  let { items, updatedAt } = dataStore.getNews();
+  const hasRealItems = Array.isArray(items) && items.length > 0 && items[0].link && items[0].link !== '#';
+  const isStale = !updatedAt || (Date.now() - updatedAt.getTime() > 30 * 60 * 1000);
+
+  if (!hasRealItems || isStale) {
+    const fresh = await fetchNews({ dedupe: false });
+    if (fresh.length > 0) {
+      dataStore.setNews(fresh);
+      items = fresh;
+      updatedAt = dataStore.getNews().updatedAt;
+    }
+  }
+
+  if (!items || items.length === 0 || !items[0].link || items[0].link === '#') {
+    await interaction.editReply('⏳ Hiện không lấy được tin tức từ các nguồn RSS. Vui lòng thử lại sau.');
+    return;
+  }
+
+  const msg = `${formatNewsMessage(items)}\n⏰ *Cập nhật: ${updatedAt.toLocaleString('vi-VN')}*`;
+  await interaction.editReply(truncate(msg));
 }
 
 async function handleScavenge(interaction) {

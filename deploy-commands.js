@@ -129,12 +129,13 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('news')
-    .setDescription('Dang ky nhan tin tuc hang gio')
+    .setDescription('Xem tin tuc moi nhat hoac bat/tat nhan tin hang gio')
     .addStringOption(option =>
       option.setName('status')
-        .setDescription('Bat hoac tat')
-        .setRequired(true)
+        .setDescription('Xem ngay, bat hoac tat nhan tin tu dong')
+        .setRequired(false)
         .addChoices(
+          { name: 'Xem tin moi (Now)', value: 'now' },
           { name: 'Bat (On)', value: 'on' },
           { name: 'Tat (Off)', value: 'off' }
         )),

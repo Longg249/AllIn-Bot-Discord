@@ -66,7 +66,7 @@ const { onCleanup, gracefulShutdown } = require('./src/restart');
 const { Client, GatewayIntentBits, Events } = require('discord.js');
 const {
   getGameState, startGame, stopGame,
-  subscribeNews, CURRENCY_NAME
+  subscribeNews, unsubscribeNews, getNewsSubscriptions, CURRENCY_NAME
 } = require('./src/database');
 
 const noituGame = require('./src/games/noitu');
@@ -169,10 +169,12 @@ client.once(Events.ClientReady, async c => {
     deployCommands().catch(e => console.error('Failed to register slash commands:', e.message));
   }
 
-  await Promise.all([
-    subscribeNews(CHANNELS.NEWS),
-    subscribeNews(CHANNELS.FINANCE_PUSH),
-  ]);
+  // Clean up accidental finance channel news subscription and ensure default news channel is subscribed
+  await unsubscribeNews(CHANNELS.FINANCE_PUSH);
+  const existingNewsSubs = await getNewsSubscriptions();
+  if (existingNewsSubs.length === 0) {
+    await subscribeNews(CHANNELS.NEWS);
+  }
 
   const ouButtons = overUnderGame.getBetButtons();
   for (const channelId of CHANNELS.OU_DEDICATED) {
