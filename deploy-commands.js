@@ -146,6 +146,9 @@ const commands = [
     .setName('gold')
     .setDescription('Xem gia vang cac loai'),
   new SlashCommandBuilder()
+    .setName('vnindex')
+    .setDescription('Xem chi so VN-Index va cac ma bien dong trong ngay'),
+  new SlashCommandBuilder()
     .setName('xang')
     .setDescription('Xem gia xang dau'),
   new SlashCommandBuilder()

@@ -6,6 +6,7 @@ const Parser = require('rss-parser');
 const { EmbedBuilder } = require('discord.js');
 require('dotenv').config();
 const { CHANNELS, formatDateTime, formatDate } = require('./src/config');
+const { getFinanceSnapshot, saveFinanceSnapshot } = require('./src/database');
 
 const parser = new Parser({
   customFields: {
@@ -230,6 +231,42 @@ async function fetchNews(opts = {}) {
   return picked;
 }
 
+function formatDelta(cur, prev, { decimals = 2, suffix = '', vndInt = false } = {}) {
+  if (typeof cur !== 'number' || typeof prev !== 'number' || prev === 0) return '';
+  const diff = cur - prev;
+  if (Math.abs(diff) < 1e-9) {
+    return vndInt ? ' — ⚪ `0đ`' : ' *(⚪ 0%)*';
+  }
+  const pct = ((diff / prev) * 100).toFixed(2);
+  const icon = diff > 0 ? '🟢' : '🔴';
+  const sign = diff > 0 ? '+' : '-';
+  const absDiff = Math.abs(diff);
+  if (vndInt) {
+    return ` — ${icon} \`${sign}${formatVnd(absDiff)} (${diff > 0 ? '+' : ''}${pct}%)\``;
+  }
+  const diffText = Number(absDiff.toFixed(decimals)).toLocaleString('en-US') + suffix;
+  return ` *(${icon} ${sign}${diffText} / ${diff > 0 ? '+' : ''}${pct}%)*`;
+}
+
+function normalizeFuelKey(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/^dầu\s+(?=do\b)/i, '')
+    .replace(/\s*mức\s*5\b/g, '-v')
+    .replace(/\s*mức\s*3\b/g, '-iii')
+    .replace(/\s*mức\s*2\b/g, '-ii')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function readSnapshotSafe(key) {
+  try { return await getFinanceSnapshot(key); } catch (_) { return null; }
+}
+
+async function writeSnapshotSafe(key, data) {
+  try { await saveFinanceSnapshot(key, data); } catch (_) {}
+}
+
 // ─── Tỷ giá ───
 async function fetchExchangeRate() {
   try {
@@ -238,7 +275,17 @@ async function fetchExchangeRate() {
     const r = res.data?.rates;
     if (!r?.VND) throw new Error('Dữ liệu tỷ giá không hợp lệ');
     console.log('✅ Đã lấy tỷ giá thành công.');
-    return `💸 **TỶ GIÁ NGOẠI TỆ (1 USD)**\n---\n🇻🇳 VND: \`${r.VND.toLocaleString()}đ\` | 🇪🇺 EUR: \`${r.EUR}\` | 🇯🇵 JPY: \`${r.JPY}\``;
+
+    const prev = await readSnapshotSafe('exchange');
+    const current = { VND: Number(r.VND), EUR: Number(r.EUR), JPY: Number(r.JPY) };
+    await writeSnapshotSafe('exchange', current);
+
+    const lines = [
+      `🇻🇳 VND: \`${current.VND.toLocaleString()}đ\`${formatDelta(current.VND, prev?.VND, { decimals: 2, suffix: 'đ' })}`,
+      `🇪🇺 EUR: \`${current.EUR}\`${formatDelta(current.EUR, prev?.EUR, { decimals: 4 })}`,
+      `🇯🇵 JPY: \`${current.JPY}\`${formatDelta(current.JPY, prev?.JPY, { decimals: 2 })}`,
+    ];
+    return `💸 **TỶ GIÁ NGOẠI TỆ (1 USD)**\n---\n${lines.join('\n')}`;
   } catch (e) {
     console.error('⚠️ Lỗi lấy tỷ giá: ' + e.message);
     return null;
@@ -282,13 +329,15 @@ function formatVnd(price) {
   return `${Math.round(Number(price)).toLocaleString('vi-VN')}đ`;
 }
 
-function formatFuelMessage(items, updatedDate) {
+function formatFuelMessage(items, updatedDate, prevMap) {
   const lines = items.map(item => {
     const z1 = typeof item.zone1 === 'number' ? formatVnd(item.zone1) : `${item.zone1}đ`;
     const z2 = item.zone2
       ? ` *(V2: ${typeof item.zone2 === 'number' ? formatVnd(item.zone2) : `${item.zone2}đ`})*`
       : '';
-    return `🔹 ${item.name}: \`${z1}\`${z2}`;
+    const key = normalizeFuelKey(item.name);
+    const delta = prevMap ? formatDelta(item.zone1, prevMap[key], { vndInt: true }) : '';
+    return `🔹 ${item.name}: \`${z1}\`${z2}${delta}`;
   });
   const dateSuffix = updatedDate ? ` — *Kỳ ${updatedDate}*` : '';
   return `⛽ **GIÁ XĂNG DẦU (Petrolimex)**${dateSuffix}\n---\n${lines.join('\n')}`;
@@ -327,7 +376,7 @@ async function fetchFuelFromPetrolimex() {
     .sort((a, b) => b - a)[0];
   const updatedDate = latestMod ? formatDate(latestMod) : '';
 
-  return formatFuelMessage(items, updatedDate);
+  return { items, updatedDate };
 }
 
 async function fetchFuelFromWebGia() {
@@ -351,25 +400,123 @@ async function fetchFuelFromWebGia() {
     }
   }
   if (items.length === 0) throw new Error('Bảng giá WebGia trống');
-  return formatFuelMessage(items);
+  return { items, updatedDate: '' };
 }
 
 async function fetchFuel() {
+  let result;
   try {
     console.log('📡 Đang lấy giá xăng dầu Petrolimex...');
-    const msg = await fetchFuelFromPetrolimex();
+    result = await fetchFuelFromPetrolimex();
     console.log('✅ Đã lấy giá xăng dầu Petrolimex thành công.');
-    return msg;
   } catch (e) {
     console.error('⚠️ Lỗi API Petrolimex (' + e.message + '), thử nguồn dự phòng WebGia...');
     try {
-      const fallbackMsg = await fetchFuelFromWebGia();
+      result = await fetchFuelFromWebGia();
       console.log('✅ Đã lấy giá xăng dầu từ nguồn dự phòng WebGia.');
-      return fallbackMsg;
     } catch (e2) {
       console.error('⚠️ Lỗi nguồn dự phòng WebGia: ' + e2.message);
       return null;
     }
+  }
+
+  const prev = await readSnapshotSafe('fuel');
+  const currentMap = Object.fromEntries(result.items.map(i => [normalizeFuelKey(i.name), i.zone1]));
+  await writeSnapshotSafe('fuel', currentMap);
+  return formatFuelMessage(result.items, result.updatedDate, prev);
+}
+
+// ─── Giá vàng (WebGia TP.HCM: SJC, PNJ, DOJI, Mi Hồng) ───
+async function fetchGold() {
+  try {
+    console.log('📡 Đang lấy giá vàng...');
+    const res = await http.get('https://webgia.com/gia-vang/', {
+      timeout: 8000,
+      responseType: 'text',
+      headers: { 'User-Agent': RSS_HEADERS['User-Agent'] },
+    });
+    const tableMatch = String(res.data || '').match(/<table[\s\S]*?<\/table>/i);
+    if (!tableMatch) throw new Error('Không tìm thấy bảng giá vàng');
+
+    const rows = [];
+    const rowRegex = /<td><a[^>]*><strong>([^<]+)<\/strong><\/a><\/td><td[^>]*>([\d.]+)<\/td><td[^>]*>([\d.]+)<\/td>/gi;
+    let match;
+    while ((match = rowRegex.exec(tableMatch[0])) !== null) {
+      const brand = sanitizeText(match[1]);
+      const buy = parseInt(match[2].replace(/\D/g, ''), 10);
+      const sell = parseInt(match[3].replace(/\D/g, ''), 10);
+      if (brand && buy > 0 && sell > 0) {
+        rows.push({ brand, buy, sell });
+      }
+      if (rows.length >= 4) break;
+    }
+    if (rows.length === 0) throw new Error('Bảng giá vàng trống');
+
+    const prev = await readSnapshotSafe('gold');
+    const currentMap = Object.fromEntries(rows.map(r => [r.brand.toLowerCase(), r.sell]));
+    await writeSnapshotSafe('gold', currentMap);
+
+    const lines = rows.map(r => {
+      const delta = prev ? formatDelta(r.sell, prev[r.brand.toLowerCase()], { vndInt: true }) : '';
+      return `🔸 **${r.brand}**: Mua \`${formatVnd(r.buy)}\` | Bán \`${formatVnd(r.sell)}\`${delta}`;
+    });
+    console.log('✅ Đã lấy giá vàng thành công.');
+    return `🥇 **GIÁ VÀNG HÔM NAY** *(đồng/chỉ)*\n---\n${lines.join('\n')}`;
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy giá vàng: ' + e.message);
+    return null;
+  }
+}
+
+// ─── Chứng khoán VN-Index & Top biến động trong ngày (CafeF) ───
+async function fetchStocks() {
+  try {
+    console.log('📡 Đang lấy VN-Index & cổ phiếu...');
+    const [idxRes, hoseRes] = await Promise.all([
+      http.get('https://banggia.cafef.vn/stockhandler.ashx?index=true', { timeout: 8000, headers: { 'User-Agent': RSS_HEADERS['User-Agent'] } }),
+      http.get('https://banggia.cafef.vn/stockhandler.ashx?center=1', { timeout: 8000, headers: { 'User-Agent': RSS_HEADERS['User-Agent'] } }),
+    ]);
+
+    const indexes = Array.isArray(idxRes.data) ? idxRes.data : [];
+    const vni = indexes.find(i => i.name === 'VNINDEX');
+    const vn30 = indexes.find(i => i.name === 'VN30');
+    const hnx = indexes.find(i => i.name === 'HNXINDEX');
+    if (!vni) throw new Error('Không có dữ liệu VNINDEX');
+
+    const fmtIdx = (item, label) => {
+      const pct = parseFloat(item.percent);
+      const icon = pct > 0 ? '🟢' : pct < 0 ? '🔴' : '⚪';
+      const sign = pct > 0 ? '+' : '';
+      return `${icon} **${label}**: \`${item.index}\` (${sign}${item.change} / ${sign}${item.percent}%)`;
+    };
+
+    const idxLines = [fmtIdx(vni, 'VN-Index')];
+    if (vn30) idxLines.push(fmtIdx(vn30, 'VN30'));
+    if (hnx) idxLines.push(fmtIdx(hnx, 'HNX'));
+    if (vni.value) idxLines.push(`💰 Thanh khoản HOSE: \`${vni.value} tỷ\``);
+
+    const hose = Array.isArray(hoseRes.data) ? hoseRes.data : [];
+    const movers = hose
+      .filter(s => s.a && Number(s.b) > 0 && Number(s.l) > 0 && Number(s.n) >= 100000)
+      .map(s => ({
+        sym: String(s.a).trim(),
+        price: Number(s.l),
+        pct: ((Number(s.l) - Number(s.b)) / Number(s.b)) * 100,
+      }));
+
+    const topUp = [...movers].filter(m => m.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 3);
+    const topDown = [...movers].filter(m => m.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 3);
+
+    const fmtMover = (m) => `\`${m.sym}\` ${m.price.toFixed(2)} (${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}%)`;
+    const moverLines = [];
+    if (topUp.length > 0) moverLines.push(`📈 Tăng mạnh: ${topUp.map(fmtMover).join(' | ')}`);
+    if (topDown.length > 0) moverLines.push(`📉 Giảm mạnh: ${topDown.map(fmtMover).join(' | ')}`);
+
+    console.log('✅ Đã lấy VN-Index thành công.');
+    return `📊 **CHỨNG KHOÁN VN**\n---\n${idxLines.join('\n')}${moverLines.length ? '\n' + moverLines.join('\n') : ''}`;
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy VN-Index: ' + e.message);
+    return null;
   }
 }
 
@@ -390,11 +537,13 @@ async function push(endpoint, body) {
 async function pushAll() {
   console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${formatDateTime()}`);
 
-  const [news, exchange, crypto, fuel] = await Promise.all([
+  const [news, exchange, crypto, fuel, gold, stocks] = await Promise.all([
     fetchNews(),
     fetchExchangeRate(),
     fetchCrypto(),
     fetchFuel(),
+    fetchGold(),
+    fetchStocks(),
   ]);
 
   const tasks = [];
@@ -408,12 +557,17 @@ async function pushAll() {
   if (exchange) tasks.push(push('/webhook/tygia', { content: exchange }));
   if (crypto)   tasks.push(push('/webhook/crypto', { content: crypto }));
   if (fuel)     tasks.push(push('/webhook/xang',   { content: fuel }));
+  if (gold)     tasks.push(push('/webhook/gold',   { content: gold, silent: true }));
+  if (stocks)   tasks.push(push('/webhook/stock',  { content: stocks }));
 
-  const combined = [exchange, crypto, fuel].filter(Boolean).join('\n\n');
+  const combined = [exchange, crypto, gold, fuel, stocks].filter(Boolean).join('\n\n');
   if (combined) {
+    const footer = '\n\n*🔔 Cập nhật tự động hàng giờ*';
+    const maxBody = 1980 - footer.length;
+    const finalMsg = (combined.length > maxBody ? combined.slice(0, maxBody - 3) + '...' : combined) + footer;
     tasks.push(push('/webhook/finance', {
       channel: CHANNELS.FINANCE_PUSH,
-      content: combined + '\n\n*🔔 Cập nhật tự động hàng giờ*'
+      content: finalMsg,
     }));
   }
 
@@ -436,4 +590,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { pushAll, push, fetchNews, formatNewsMessage, buildNewsPayload, fetchExchangeRate, fetchCrypto, fetchFuel };
+module.exports = { pushAll, push, fetchNews, formatNewsMessage, buildNewsPayload, fetchExchangeRate, fetchCrypto, fetchFuel, fetchGold, fetchStocks };

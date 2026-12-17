@@ -33,10 +33,11 @@ async function requireChannelInList(interaction, channels, msg) {
 }
 
 const FINANCE_CONFIG = {
-  crypto: { getter: 'getCrypto', label: 'crypto' },
-  xang:   { getter: 'getFuel', label: 'giá xăng' },
-  tygia:  { getter: 'getExchange', label: 'tỷ giá' },
-  gold:   { getter: 'getGold', label: 'giá vàng' },
+  crypto:  { getter: 'getCrypto', label: 'crypto' },
+  xang:    { getter: 'getFuel', label: 'giá xăng' },
+  tygia:   { getter: 'getExchange', label: 'tỷ giá' },
+  gold:    { getter: 'getGold', label: 'giá vàng' },
+  vnindex: { getter: 'getStock', label: 'VN-Index' },
 };
 
 const STORAGE_TIER_EMOJI = {
@@ -135,6 +136,7 @@ const slashHandler = async (interaction, { clearTimer }) => {
       case 'xang':
       case 'tygia':
       case 'gold':
+      case 'vnindex':
         if (!(await requireChannel(interaction, CHANNELS.FINANCE_CMD, '❌ Lệnh này chỉ sử dụng được trong kênh Tài chính.'))) return;
         await interaction.deferReply();
         await handleFinanceData(interaction, commandName);
@@ -227,6 +229,7 @@ async function handleHelp(interaction) {
     `- \`/news [now/on/off]\`: Xem tin mới nhất hoặc bật/tắt nhận tin hàng giờ.\n` +
     `- \`/crypto\`: Xem giá tiền điện tử.\n` +
     `- \`/gold\`: Xem giá vàng các loại.\n` +
+    `- \`/vnindex\`: Xem VN-Index & các mã biến động trong ngày.\n` +
     `- \`/xang\`: Xem giá xăng dầu Petrolimex.\n` +
     `- \`/tygia\`: Xem tỷ giá ngoại tệ.\n` +
     `- \`/webhook-status\`: Xem trạng thái webhook còn sống hay chết.\n\n` +

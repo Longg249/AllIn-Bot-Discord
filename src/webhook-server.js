@@ -102,6 +102,7 @@ module.exports = (client) => {
           '/webhook/xang': () => handleFuelWebhook(data),
           '/webhook/tygia': () => handleExchangeWebhook(data),
           '/webhook/gold': () => handleGoldWebhook(client, data),
+          '/webhook/stock': () => handleStockWebhook(data),
         };
         const handler = handlers[reqPath];
         if (handler) {
@@ -209,9 +210,17 @@ async function handleExchangeWebhook(data) {
 }
 
 async function handleGoldWebhook(client, data) {
-  const { content, channel } = data;
+  const { content, channel, silent } = data;
   if (!content) throw new Error('Need content');
   dataStore.setGold(content);
-  const target = channel || process.env.GOLD_CHANNEL || CHANNELS.FINANCE_PUSH;
-  await sendToChannel(client, target, content);
+  if (!silent) {
+    const target = channel || process.env.GOLD_CHANNEL || CHANNELS.FINANCE_PUSH;
+    await sendToChannel(client, target, content);
+  }
+}
+
+async function handleStockWebhook(data) {
+  const { content } = data;
+  if (!content) throw new Error('Need content');
+  dataStore.setStock(content);
 }

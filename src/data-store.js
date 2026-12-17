@@ -4,6 +4,7 @@ const store = {
   exchange: { content: null, prevContent: null, updatedAt: null },
   fuel: { content: null, prevContent: null, updatedAt: null },
   gold: { content: null, prevContent: null, updatedAt: null },
+  stock: { content: null, prevContent: null, updatedAt: null },
 };
 
 function parseFormattedNumber(raw) {
@@ -49,12 +50,12 @@ function setSeries(key, content) {
   store[key] = { content, prevContent: old, updatedAt: new Date() };
 }
 
-function getSeries(key) {
+function getSeries(key, withChange = true) {
   const data = store[key];
   return {
     content: data.content,
     updatedAt: data.updatedAt,
-    change: formatChange(data.content, data.prevContent),
+    change: withChange ? formatChange(data.content, data.prevContent) : '',
   };
 }
 
@@ -70,11 +71,14 @@ module.exports = {
   getCrypto: () => getSeries('crypto'),
 
   setExchange: (content) => setSeries('exchange', content),
-  getExchange: () => getSeries('exchange'),
+  getExchange: () => getSeries('exchange', false),
 
   setFuel: (content) => setSeries('fuel', content),
-  getFuel: () => getSeries('fuel'),
+  getFuel: () => getSeries('fuel', false),
 
   setGold: (content) => setSeries('gold', content),
-  getGold: () => getSeries('gold'),
+  getGold: () => getSeries('gold', false),
+
+  setStock: (content) => setSeries('stock', content),
+  getStock: () => getSeries('stock', false),
 };

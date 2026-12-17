@@ -82,6 +82,11 @@ const SCHEMA = [
     channel_id TEXT, message TEXT NOT NULL,
     remind_at INTEGER NOT NULL, created_at INTEGER NOT NULL, notified INTEGER DEFAULT 0
   )`,
+  `CREATE TABLE IF NOT EXISTS finance_snapshots (
+    key TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_storage_items_user_sold ON storage_items (user_id, sold, acquired_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders (notified, remind_at)`,
   `CREATE INDEX IF NOT EXISTS idx_user_scores_points ON user_scores (points DESC)`,
@@ -284,6 +289,19 @@ module.exports = {
   },
   getRandomDFItem: async () => {
     return get('SELECT * FROM df_items LIMIT 1 OFFSET (ABS(RANDOM()) % MAX((SELECT COUNT(*) FROM df_items), 1))');
+  },
+  getFinanceSnapshot: async (key) => {
+    await init;
+    const row = await get('SELECT data FROM finance_snapshots WHERE key = ?', [key]);
+    if (!row) return null;
+    try { return JSON.parse(row.data); } catch (_) { return null; }
+  },
+  saveFinanceSnapshot: async (key, data) => {
+    await init;
+    await run(
+      'INSERT OR REPLACE INTO finance_snapshots (key, data, updated_at) VALUES (?, ?, ?)',
+      [key, JSON.stringify(data), Date.now()]
+    );
   },
   CURRENCY_NAME,
   CURRENCY_ICON,
