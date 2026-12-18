@@ -122,14 +122,18 @@ async function fetchFRED() {
   try {
     const getSeries = (id, limit = 2) =>
       http.get(`https://api.stlouisfed.org/fred/series/observations?series_id=${id}&api_key=${key}&file_type=json&sort_order=desc&limit=${limit}`);
-    const [nfpRes, cpiRes, unrateRes] = await Promise.all([
+    const [nfpRes, cpiRes, unrateRes, fedRes, dgs10Res] = await Promise.all([
       getSeries('PAYEMS', 2),
       getSeries('CPIAUCSL', 13),
       getSeries('UNRATE', 1),
+      getSeries('FEDFUNDS', 1),
+      getSeries('DGS10', 5),
     ]);
     const nfpObs = nfpRes.data?.observations || [];
     const cpiObs = cpiRes.data?.observations || [];
     const unrateObs = unrateRes.data?.observations || [];
+    const fedObs = fedRes.data?.observations || [];
+    const dgs10Obs = (dgs10Res.data?.observations || []).find(o => o.value && o.value !== '.');
     if (nfpObs.length < 2 || cpiObs.length < 13 || unrateObs.length < 1) return null;
 
     const nfpNow = parseFloat(nfpObs[0].value);
@@ -137,12 +141,16 @@ async function fetchFRED() {
     const cpiNow = parseFloat(cpiObs[0].value);
     const cpiYearAgo = parseFloat(cpiObs[12].value);
     const unrate = parseFloat(unrateObs[0].value);
+    const fedFunds = fedObs[0]?.value ? Number(parseFloat(fedObs[0].value).toFixed(2)) : null;
+    const us10y = dgs10Obs?.value ? Number(parseFloat(dgs10Obs.value).toFixed(2)) : null;
 
     return {
       nfpTotalK: Math.round(nfpNow),
       nfpChangeK: Math.round(nfpNow - nfpPrev),
       cpiYoY: ((cpiNow - cpiYearAgo) / cpiYearAgo) * 100,
       unrate: Number(unrate.toFixed(1)),
+      fedFunds,
+      us10y,
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy FRED:', e.message);

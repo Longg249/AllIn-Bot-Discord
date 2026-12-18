@@ -148,10 +148,13 @@ function buildMacroEmbed(data, assessment) {
   if (data.fred) {
     const cpiIcon = data.fred.cpiYoY >= 3.0 ? '🔴' : '🟢';
     const nfpIcon = data.fred.nfpChangeK > 200 ? '🔴' : '🟢';
+    const rateParts = [];
+    if (typeof data.fred.fedFunds === 'number') rateParts.push(`**Lãi suất Fed:** \`${data.fred.fedFunds.toFixed(2)}%\``);
+    if (typeof data.fred.us10y === 'number') rateParts.push(`**US 10Y:** \`${data.fred.us10y.toFixed(2)}%\``);
     sections.push([
-      `### 💼 VIỆC LÀM & LẠM PHÁT MỸ (FRED)`,
+      `### 💼 VIỆC LÀM, LÃI SUẤT & LẠM PHÁT MỸ (FRED)`,
       `${nfpIcon} **NFP:** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng) | **Thất nghiệp:** \`${data.fred.unrate}%\``,
-      `${cpiIcon} **CPI (YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` *(ngưỡng nóng >=3.0%)*`,
+      `${cpiIcon} **CPI (YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` *(ngưỡng nóng >=3.0%)*${rateParts.length ? ` | ${rateParts.join(' | ')}` : ''}`,
     ].join('\n\n'));
   } else {
     sections.push([

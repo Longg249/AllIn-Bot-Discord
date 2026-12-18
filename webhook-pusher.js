@@ -312,17 +312,44 @@ async function fetchExchangeRate() {
   }
 }
 
-// ─── Crypto ───
+// ─── Crypto + Fear & Greed Index ───
 async function fetchCrypto() {
   try {
     console.log('📡 Đang lấy giá Crypto...');
-    const res = await http.get('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd', { timeout: 10000 });
+    const [res, fngRes] = await Promise.all([
+      http.get('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd', { timeout: 10000 }),
+      http.get('https://api.alternative.me/fng/?limit=1', { timeout: 6000 }).catch(() => null),
+    ]);
     const d = res.data;
     if (!d?.bitcoin?.usd || !d?.ethereum?.usd || !d?.solana?.usd) {
       throw new Error('Dữ liệu Crypto không đầy đủ');
     }
     console.log('✅ Đã lấy giá Crypto thành công.');
-    return `🪙 **GIÁ CRYPTO**\n₿ BTC: \`$${d.bitcoin.usd.toLocaleString()}\` | 💎 ETH: \`$${d.ethereum.usd.toLocaleString()}\` | ☀️ SOL: \`$${d.solana.usd.toLocaleString()}\``;
+
+    const prev = await readSnapshotSafe('crypto');
+    const btc = Number(d.bitcoin.usd);
+    await writeSnapshotSafe('crypto', { btc });
+
+    const alerts = [];
+    if (prev?.btc > 0) {
+      const pct = ((btc - prev.btc) / prev.btc) * 100;
+      if (Math.abs(pct) >= 3) {
+        const dayKey = new Date().toISOString().slice(0, 10);
+        alerts.push({
+          key: `btc-shock:${dayKey}:${pct > 0 ? 'up' : 'down'}:${Math.floor(Math.abs(pct))}`,
+          text: `🪙 **BTC biến động mạnh (${pct > 0 ? '+' : ''}${pct.toFixed(2)}%):** Hiện \`$${btc.toLocaleString()}\``,
+        });
+      }
+    }
+
+    const fng = fngRes?.data?.data?.[0];
+    const fngLine = fng?.value
+      ? `\n🧭 Tâm lý: \`${fng.value}/100\` (*${fng.value_classification || 'N/A'}*)`
+      : '';
+    return {
+      text: `🪙 **GIÁ CRYPTO**\n₿ BTC: \`$${btc.toLocaleString()}\` | 💎 ETH: \`$${d.ethereum.usd.toLocaleString()}\` | ☀️ SOL: \`$${d.solana.usd.toLocaleString()}\`${fngLine}`,
+      alerts,
+    };
   } catch (e) {
     console.error('⚠️ Lỗi lấy giá Crypto: ' + e.message);
     return null;
@@ -423,27 +450,64 @@ async function fetchFuelFromWebGia() {
   return { items, updatedDate: '' };
 }
 
-async function fetchFuel() {
-  let result;
+async function fetchYahooQuote(symbol) {
   try {
-    console.log('📡 Đang lấy giá xăng dầu Petrolimex...');
-    result = await fetchFuelFromPetrolimex();
-    console.log('✅ Đã lấy giá xăng dầu Petrolimex thành công.');
-  } catch (e) {
-    console.error('⚠️ Lỗi API Petrolimex (' + e.message + '), thử nguồn dự phòng WebGia...');
-    try {
-      result = await fetchFuelFromWebGia();
-      console.log('✅ Đã lấy giá xăng dầu từ nguồn dự phòng WebGia.');
-    } catch (e2) {
-      console.error('⚠️ Lỗi nguồn dự phòng WebGia: ' + e2.message);
-      return null;
-    }
+    const res = await http.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=5d&interval=1d`, {
+      timeout: 8000,
+      headers: { 'User-Agent': RSS_HEADERS['User-Agent'] },
+    });
+    const meta = res.data?.chart?.result?.[0]?.meta;
+    if (typeof meta?.regularMarketPrice !== 'number') return null;
+    const price = meta.regularMarketPrice;
+    const prev = Number(meta.chartPreviousClose ?? price);
+    const pct = prev ? ((price - prev) / prev) * 100 : 0;
+    return { price, prev, pct };
+  } catch (_) {
+    return null;
   }
+}
+
+async function fetchFuel() {
+  const [fuelRes, wti, brent] = await Promise.all([
+    fetchFuelFromPetrolimex().catch(async (e) => {
+      console.error('⚠️ Lỗi API Petrolimex (' + e.message + '), thử nguồn dự phòng WebGia...');
+      try {
+        const fb = await fetchFuelFromWebGia();
+        console.log('✅ Đã lấy giá xăng dầu từ nguồn dự phòng WebGia.');
+        return fb;
+      } catch (e2) {
+        console.error('⚠️ Lỗi nguồn dự phòng WebGia: ' + e2.message);
+        return null;
+      }
+    }),
+    fetchYahooQuote('CL=F'),
+    fetchYahooQuote('BZ=F'),
+  ]);
+
+  if (!fuelRes) return null;
+  console.log('✅ Đã lấy giá xăng dầu Petrolimex thành công.');
 
   const prev = await readSnapshotSafe('fuel');
-  const currentMap = Object.fromEntries(result.items.map(i => [normalizeFuelKey(i.name), i.zone1]));
+  const currentMap = Object.fromEntries(fuelRes.items.map(i => [normalizeFuelKey(i.name), i.zone1]));
   await writeSnapshotSafe('fuel', currentMap);
-  return formatFuelMessage(result.items, result.updatedDate, prev);
+
+  let msg = formatFuelMessage(fuelRes.items, fuelRes.updatedDate, prev);
+  const oilParts = [];
+  if (wti) oilParts.push(`WTI \`$${wti.price.toFixed(2)}\` (${wti.pct >= 0 ? '+' : ''}${wti.pct.toFixed(2)}%)`);
+  if (brent) oilParts.push(`Brent \`$${brent.price.toFixed(2)}\` (${brent.pct >= 0 ? '+' : ''}${brent.pct.toFixed(2)}%)`);
+  if (oilParts.length > 0) {
+    msg += `\n🛢️ Dầu thế giới: ${oilParts.join(' | ')}`;
+  }
+
+  const alerts = [];
+  const dayKey = new Date().toISOString().slice(0, 10);
+  if (wti && Math.abs(wti.pct) >= 3) {
+    alerts.push({
+      key: `wti-shock:${dayKey}:${wti.pct > 0 ? 'up' : 'down'}:${Math.floor(Math.abs(wti.pct))}`,
+      text: `🛢️ **Dầu WTI biến động mạnh (${wti.pct > 0 ? '+' : ''}${wti.pct.toFixed(2)}%):** \`$${wti.price.toFixed(2)}/thùng\``,
+    });
+  }
+  return { text: msg, alerts };
 }
 
 // ─── Giá vàng (WebGia TP.HCM: SJC, PNJ, DOJI, Mi Hồng) ───
@@ -579,8 +643,8 @@ async function pushAll() {
   }
 
   if (exchange) tasks.push(push('/webhook/tygia', { content: exchange }));
-  if (crypto)   tasks.push(push('/webhook/crypto', { content: crypto }));
-  if (fuel)     tasks.push(push('/webhook/xang',   { content: fuel }));
+  if (crypto?.text) tasks.push(push('/webhook/crypto', { content: crypto.text }));
+  if (fuel?.text)   tasks.push(push('/webhook/xang',   { content: fuel.text }));
   if (gold)     tasks.push(push('/webhook/gold',   { content: gold, silent: true }));
   if (stocks)   tasks.push(push('/webhook/stock',  { content: stocks }));
   if (macroIntel?.macroText) {
@@ -591,17 +655,22 @@ async function pushAll() {
       raw: macroIntel.raw,
     }));
   }
+  const allAlerts = [
+    ...(macroIntel?.alerts || []),
+    ...(crypto?.alerts || []),
+    ...(fuel?.alerts || []),
+  ];
   if (macroIntel?.intelText) {
     tasks.push(push('/webhook/intel', {
       channel: CHANNELS.INTEL_PUSH,
       content: macroIntel.intelText,
       embeds: macroIntel.intelEmbeds.map(e => e.toJSON()),
-      alerts: macroIntel.alerts,
+      alerts: allAlerts,
       raw: macroIntel.raw,
     }));
   }
 
-  const combined = [exchange, crypto, gold, fuel, stocks].filter(Boolean).join('\n\n');
+  const combined = [exchange, crypto?.text, gold, fuel?.text, stocks].filter(Boolean).join('\n\n');
   if (combined) {
     const footer = '\n\n*🔔 Cập nhật tự động hàng giờ*';
     const maxBody = 1980 - footer.length;
