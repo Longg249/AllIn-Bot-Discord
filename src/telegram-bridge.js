@@ -174,6 +174,20 @@ function startTelegramCallbackListener(dataStore) {
   let stopped = false;
   let offset = 0;
 
+  const sendReply = async (chatId, threadId, htmlText, plainFallback) => {
+    const base = { chat_id: chatId, disable_web_page_preview: true };
+    if (threadId) base.message_thread_id = threadId;
+    try {
+      await callTelegram(token, 'sendMessage', { ...base, text: htmlText, parse_mode: 'HTML' });
+    } catch (err) {
+      console.error('[Telegram] HTML sendMessage failed:', err.response?.data || err.message);
+      await callTelegram(token, 'sendMessage', { ...base, text: String(plainFallback || htmlText).slice(0, 4050) })
+        .catch(e2 => console.error('[Telegram] Plain sendMessage failed:', e2.response?.data || e2.message));
+    }
+  };
+
+  console.log('[Telegram] Callback listener started.');
+
   const poll = async () => {
     while (!stopped) {
       try {
@@ -190,17 +204,11 @@ function startTelegramCallbackListener(dataStore) {
           const chatId = cq.message.chat.id;
           const threadId = cq.message.message_thread_id;
           const userId = `tg:${cq.from?.id || chatId}`;
+          console.log(`[Telegram] Callback: ${cq.data} (chat=${chatId}, thread=${threadId || 0})`);
 
           if (cq.data === 'tg_glossary') {
             await callTelegram(token, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
-            const msg = {
-              chat_id: chatId,
-              text: discordToTelegramHtml(GLOSSARY_TEXT),
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-            };
-            if (threadId) msg.message_thread_id = threadId;
-            await callTelegram(token, 'sendMessage', msg).catch(() => {});
+            await sendReply(chatId, threadId, discordToTelegramHtml(GLOSSARY_TEXT), GLOSSARY_TEXT);
           } else if (cq.data.startsWith('tg_ai:')) {
             const scope = cq.data.split(':')[1] || 'summary';
             await callTelegram(token, 'answerCallbackQuery', {
@@ -208,28 +216,28 @@ function startTelegramCallbackListener(dataStore) {
               text: '🤖 Đang phân tích dữ liệu...',
             }).catch(() => {});
 
-            let replyHtml;
             if (!process.env.GEMINI_API_KEY) {
-              replyHtml = '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.';
-            } else {
+              await sendReply(chatId, threadId, '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.', 'Chưa cấu hình GEMINI_API_KEY.');
+              continue;
+            }
+            try {
               const prompt = buildAiSummaryPrompt(scope, dataStore.getSnapshotSummary());
               const aiText = await ai.askAI(userId, prompt, {
                 systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
               });
-              replyHtml = `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>\n\n${discordToTelegramHtml(aiText)}`;
+              const replyHtml = `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>\n\n${discordToTelegramHtml(aiText)}`;
+              await sendReply(chatId, threadId, replyHtml, `🤖 AI TÓM TẮT TÁC ĐỘNG (${scope})\n\n${aiText}`);
+            } catch (aiErr) {
+              console.error('[Telegram] AI error:', aiErr.message);
+              await sendReply(chatId, threadId, `❌ Lỗi phân tích AI: ${escapeHtml(aiErr.message)}`, `Lỗi phân tích AI: ${aiErr.message}`);
             }
-            const msg = {
-              chat_id: chatId,
-              text: replyHtml,
-              parse_mode: 'HTML',
-              disable_web_page_preview: true,
-            };
-            if (threadId) msg.message_thread_id = threadId;
-            await callTelegram(token, 'sendMessage', msg).catch(() => {});
           }
         }
       } catch (e) {
-        if (!stopped) await new Promise(r => setTimeout(r, 4000));
+        if (!stopped) {
+          console.error('[Telegram] Poll error:', e.response?.data?.description || e.message);
+          await new Promise(r => setTimeout(r, 4000));
+        }
       }
     }
   };
