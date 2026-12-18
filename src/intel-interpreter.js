@@ -1,4 +1,5 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const { CHANNELS } = require('./config');
 
 const GLOSSARY_TEXT =
   `📖 **TỪ ĐIỂN NHANH CHỈ SỐ VĨ MÔ & OSINT**\n\n` +
@@ -87,6 +88,34 @@ function scoreIndicators(data) {
       signals.push({ name: 'Radar', status: '🔴', pts: 1, note: `${data.outages.count} sự cố mạng lớn` });
     } else {
       signals.push({ name: 'Radar', status: '🟢', pts: 0, note: `Hạ tầng mạng ổn định` });
+    }
+  }
+
+  if (typeof data.cisaKev?.recent7d === 'number') {
+    if (data.cisaKev.recent7d >= 15) {
+      score += 1;
+      signals.push({ name: 'CISA KEV', status: '🔴', pts: 1, note: `${data.cisaKev.recent7d} lỗ hổng KEV/7 ngày (tăng cao)` });
+    } else {
+      signals.push({ name: 'CISA KEV', status: '🟢', pts: 0, note: `${data.cisaKev.recent7d} KEV/7 ngày` });
+    }
+  }
+
+  if (data.opensky) {
+    const sqCount = (data.opensky.squawkAlerts || []).length;
+    if (sqCount > 0) {
+      score += 1;
+      signals.push({ name: 'Squawk', status: '🔴', pts: 1, note: `${sqCount} chuyến bay 7500/7600/7700` });
+    } else {
+      signals.push({ name: 'Squawk', status: '🟢', pts: 0, note: `0 chuyến bay khẩn cấp` });
+    }
+  }
+
+  if (typeof data.gpsjam?.delta === 'number') {
+    if (data.gpsjam.delta >= 50 || data.gpsjam.count >= 700) {
+      score += 1;
+      signals.push({ name: 'GPSJam', status: '🟡', pts: 1, note: `${data.gpsjam.count} vùng (+${data.gpsjam.delta})` });
+    } else {
+      signals.push({ name: 'GPSJam', status: '🟢', pts: 0, note: `${data.gpsjam.count} vùng` });
     }
   }
 
@@ -180,16 +209,6 @@ function buildMacroEmbed(data, assessment) {
 function buildIntelEmbed(data, assessment) {
   const sections = [];
 
-  const popLines = ['### 👥 NHÂN KHẨU & AN NINH LƯƠNG THỰC'];
-  if (data.population) {
-    const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
-    popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
-  }
-  const h = data.baselines.hunger;
-  popLines.push(`• **Thiếu đói (FAO 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\``);
-  popLines.push(`• **Điểm nóng:** ${h.hotspots}`);
-  sections.push(popLines.join('\n\n'));
-
   const eIcon = !data.e4b ? '⚪' : data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢';
   const eNote = !data.e4b
     ? '*Không lấy được dữ liệu*'
@@ -250,23 +269,28 @@ function buildIntelEmbed(data, assessment) {
       const parts = [
         `\`${k.latestId}\` (${k.latestDate})`,
         cvssTxt,
+        k.vulnType ? `Loại: **${k.vulnType}**` : null,
         target ? `Ảnh hưởng: **${target}**` : null,
         k.patchStatus ? `Vá: ${k.patchStatus}` : null,
         rwTxt,
       ].filter(Boolean);
       detailLine = `\n> ${parts.join(' · ')}`;
     }
-    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${k.recent7d}\` zero-day khai thác thực tế (7 ngày)${detailLine}`);
+    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${k.recent7d}\` lỗ hổng khai thác thực tế (KEV / 7 ngày)${detailLine}`);
   }
   if (data.launches) {
     strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
   }
   strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
   if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {
+    const fmtMarket = (label, item) => {
+      const shortQ = item.q.length > 52 ? item.q.slice(0, 49) + '...' : item.q;
+      return item.url ? `${label}: \`${item.prob}%\` ([${shortQ}](${item.url}))` : `${label}: \`${item.prob}%\` (*${shortQ}*)`;
+    };
     const parts = [];
-    if (data.aiWatch.agi) parts.push(`AGI: \`${data.aiWatch.agi.prob}%\` (*${data.aiWatch.agi.q}...*)`);
-    if (data.aiWatch.risk) parts.push(`Rủi ro AI: \`${data.aiWatch.risk.prob}%\` (*${data.aiWatch.risk.q}...*)`);
-    strategicLines.push(`🤖 **AI / AGI Watch (Manifold + FLI 2026):**\n> ${parts.join(' · ')}`);
+    if (data.aiWatch.agi) parts.push(fmtMarket('AGI', data.aiWatch.agi));
+    if (data.aiWatch.risk) parts.push(fmtMarket('Rủi ro AI', data.aiWatch.risk));
+    strategicLines.push(`🤖 **AI / AGI Watch (Manifold + FLI 2026):**\n> ${parts.join('\n> ')}`);
   } else {
     strategicLines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
   }
@@ -307,18 +331,30 @@ function buildIntelEmbed(data, assessment) {
     geoLines.push(`🛸 **Trạm ISS:** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\` · ${data.iss.visibility}`);
   }
   if (data.outages) {
-    geoLines.push(`${data.outages.count > 0 ? '🔴' : '🟢'} **Cloudflare Radar:** \`${data.outages.count}\` sự cố mạng lớn`);
+    const vnNote = typeof data.outages.vnCount7d === 'number' ? ` · Việt Nam (7 ngày): \`${data.outages.vnCount7d}\`` : '';
+    geoLines.push(`${data.outages.count > 0 || data.outages.vnCount7d > 0 ? '🔴' : '🟢'} **Cloudflare Radar (Sự cố mạng):** Toàn cầu (24h): \`${data.outages.count}\`${vnNote}`);
   }
   if (data.firms) {
     geoLines.push(`🔥 **Điểm nóng nhiệt (NASA FIRMS 24h):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
   }
   sections.push(geoLines.join('\n\n'));
 
+  // Slow-moving demographic & food security indicators at the bottom
+  const popLines = ['### 👥 NHÂN KHẨU & LƯƠNG THỰC *(Biến động chậm)*'];
+  if (data.population) {
+    const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
+    popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
+  }
+  const h = data.baselines.hunger;
+  popLines.push(`• **Thiếu đói (FAO 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
+  sections.push(popLines.join('\n\n'));
+
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
   sections.push([
     `### 🎯 CẢNH BÁO HỆ THỐNG: ${assessment.level} (${assessment.score} điểm)`,
     `> 💡 ${assessment.impact}`,
     breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
+    `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
   ].filter(Boolean).join('\n\n'));
 
   return new EmbedBuilder()

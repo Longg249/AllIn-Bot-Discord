@@ -174,11 +174,14 @@ async function fetchCloudflareOutages() {
   const token = process.env.CLOUDFLARE_RADAR_TOKEN;
   if (!token) return null;
   try {
-    const res = await http.get('https://api.cloudflare.com/client/v4/radar/annotations/outages?dateRange=1d&limit=5', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const list = res.data?.result?.annotations || [];
-    return { count: list.length };
+    const headers = { Authorization: `Bearer ${token}` };
+    const [globalRes, vnRes] = await Promise.all([
+      http.get('https://api.cloudflare.com/client/v4/radar/annotations/outages?dateRange=1d&limit=5', { headers }),
+      http.get('https://api.cloudflare.com/client/v4/radar/annotations/outages?dateRange=7d&location=VN&limit=3', { headers }).catch(() => null),
+    ]);
+    const list = globalRes.data?.result?.annotations || [];
+    const vnList = vnRes?.data?.result?.annotations || [];
+    return { count: list.length, vnCount7d: vnList.length };
   } catch (e) {
     console.error('⚠️ Lỗi lấy Cloudflare Radar:', e.message);
     return null;
@@ -439,9 +442,10 @@ async function fetchAIWatch() {
 
     const agi = pickBest(agiRes.data, /\bAGI\b/i);
     const risk = pickBest(riskRes.data, /\bAI\b.*(extinction|doom|deaths|catastroph)/i);
+    const cleanTitle = (q) => String(q || '').replace(/\s+/g, ' ').trim();
     return {
-      agi: agi ? { prob: Math.round(agi.probability * 100), q: agi.question.slice(0, 65) } : null,
-      risk: risk ? { prob: Math.round(risk.probability * 100), q: risk.question.slice(0, 65) } : null,
+      agi: agi ? { prob: Math.round(agi.probability * 100), q: cleanTitle(agi.question), url: agi.url || null } : null,
+      risk: risk ? { prob: Math.round(risk.probability * 100), q: cleanTitle(risk.question), url: risk.url || null } : null,
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy AI Watch (Manifold):', e.message);
@@ -502,6 +506,20 @@ function summarizePatchStatus(requiredAction, dueDate) {
   return dueDate ? `${status} (hạn \`${dueDate}\`)` : status;
 }
 
+function extractVulnType(vulnName, cwes) {
+  const name = String(vulnName || '');
+  if (/command injection/i.test(name)) return 'OS Command Injection';
+  if (/remote code execution|\bRCE\b/i.test(name)) return 'RCE';
+  if (/authentication bypass|improper authentication/i.test(name)) return 'Auth Bypass';
+  if (/privilege escalation/i.test(name)) return 'Privilege Escalation';
+  if (/sql injection/i.test(name)) return 'SQL Injection';
+  if (/buffer overflow|heap|use-after-free|memory corruption|out-of-bounds/i.test(name)) return 'Memory Corruption';
+  if (/path traversal|directory traversal/i.test(name)) return 'Path Traversal';
+  if (/deserialization/i.test(name)) return 'Insecure Deserialization';
+  if (Array.isArray(cwes) && cwes.length > 0) return cwes[0];
+  return null;
+}
+
 async function fetchCISAKEV() {
   try {
     const res = await http.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', { timeout: 8000 });
@@ -525,6 +543,7 @@ async function fetchCISAKEV() {
       latestDate: latest?.dateAdded || null,
       vendor: latest?.vendorProject || null,
       product: latest?.product || null,
+      vulnType: latest ? extractVulnType(latest.vulnerabilityName, latest.cwes) : null,
       cvss,
       patchStatus: latest ? summarizePatchStatus(latest.requiredAction, latest.dueDate) : null,
       ransomware: latest?.knownRansomwareCampaignUse === 'Known',
