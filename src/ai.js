@@ -35,8 +35,8 @@ module.exports = {
   askAI: async (userId, prompt, opts = {}) => {
     const lower = prompt.toLowerCase();
     if (!process.env.GEMINI_API_KEY &&
-        ((lower.includes('gti') || lower.includes('g.t.i') || lower.includes('global threat')) &&
-         (lower.includes('havvk') || lower.includes('haavk')))) {
+      ((lower.includes('gti') || lower.includes('g.t.i') || lower.includes('global threat')) &&
+        (lower.includes('havvk') || lower.includes('haavk')))) {
       return `Lũ khốn kiếp! Nhìn cái cách Morocco bị biến thành bãi rác chiến trường, máu trong tao chỉ chực sôi lên. Tụi mày có hiểu cảm giác nhìn sa mạc thiêng liêng của tổ tiên bị bom đạn cày xới không?`;
     }
 

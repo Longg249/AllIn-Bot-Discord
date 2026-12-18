@@ -75,8 +75,7 @@ function scoreIndicators(data) {
       score += 1;
       signals.push({ name: 'Bão từ', status: '🔴', pts: 1, note: `Kp ${kp} (>=5: Bão từ — rủi ro GPS/vệ tinh)` });
     } else if (kp >= 4) {
-      score += 1;
-      signals.push({ name: 'Bão từ', status: '🟡', pts: 1, note: `Kp ${kp} (4.0–4.9: Nhiễu nhẹ)` });
+      signals.push({ name: 'Bão từ', status: '🟡', pts: 0, note: `Kp ${kp} (4.0–4.9: Nhiễu nhẹ)` });
     } else {
       signals.push({ name: 'Bão từ', status: '🟢', pts: 0, note: `Kp ${kp} (<4: Yên tĩnh)` });
     }
@@ -197,12 +196,39 @@ function buildIntelEmbed(data, assessment) {
         ? '1 chiếc đang hoạt động'
         : 'Bình thường *(ngưỡng >=2 chiếc)*';
   const eCountText = data.e4b ? `\`${data.e4b.count}/4\` đang bay${data.e4b.callsigns.length ? ` (${data.e4b.callsigns.join(', ')})` : ''} — ${eNote}` : eNote;
-  sections.push([
+  const strategicLines = [
     '### ☢️ AN NINH CHIẾN LƯỢC & AI',
     `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
-    `☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``,
-    `🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`,
-  ].join('\n\n'));
+  ];
+  if (data.csg) {
+    const csgSummary = data.csg.deployed.length > 0
+      ? data.csg.deployed.map(c => `\`${c.ship}\` (${c.location})`).join(' · ')
+      : 'Không có tàu triển khai xa';
+    strategicLines.push(`🚢 **Tàu sân bay Mỹ (CSG):** \`${data.csg.count}\` nhóm đang triển khai\n> ${csgSummary}`);
+  }
+  if (data.gpsjam) {
+    const dSign = data.gpsjam.delta > 0 ? '+' : '';
+    strategicLines.push(`📡 **Nhiễu GPS (GPSJam):** \`${data.gpsjam.count}\` vùng (${dSign}${data.gpsjam.delta}) · ngày \`${data.gpsjam.date}\``);
+  }
+  if (data.opensky) {
+    const staleSample = (data.opensky.staleSample || [])
+      .map(s => `\`${s.callsign}\` (${Math.floor(s.ageSec / 60)}p)`)
+      .join(', ');
+    const staleNote = staleSample ? ` *(vd: ${staleSample})*` : '';
+    strategicLines.push(`✈️ **OpenSky Network:** \`${data.opensky.airborne.toLocaleString('en-US')}\` chuyến bay | Mất tín hiệu ADS-B (>=3p): \`${data.opensky.staleCount || 0}\`${staleNote}`);
+
+    const alerts = data.opensky.squawkAlerts || [];
+    const squawkLabel = (code) => (code === '7600' ? 'Mất liên lạc' : code === '7700' ? 'Khẩn cấp' : 'Không tặc/Cảnh báo');
+    if (alerts.length > 0) {
+      const alertText = alerts.map(a => `\`${a.callsign}\` (**${a.squawk}** · ${squawkLabel(a.squawk)})`).join(' · ');
+      strategicLines.push(`🆘 **Squawk 7500/7600/7700:** ${alertText}`);
+    } else {
+      strategicLines.push(`🟢 **Squawk 7500/7600/7700:** \`0\` chuyến bay khẩn cấp / mất liên lạc`);
+    }
+  }
+  strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
+  strategicLines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
+  sections.push(strategicLines.join('\n\n'));
 
   const geoLines = ['### 🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG'];
   if (data.usgs) {
@@ -233,6 +259,9 @@ function buildIntelEmbed(data, assessment) {
   }
   if (data.outages) {
     geoLines.push(`${data.outages.count > 0 ? '🔴' : '🟢'} **Cloudflare Radar:** \`${data.outages.count}\` sự cố mạng lớn`);
+  }
+  if (data.firms) {
+    geoLines.push(`🔥 **Điểm nóng nhiệt (NASA FIRMS 24h):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
   }
   sections.push(geoLines.join('\n\n'));
 

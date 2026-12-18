@@ -165,15 +165,152 @@ async function fetchCloudflareOutages() {
   }
 }
 
+async function fetchCSG() {
+  try {
+    const res = await http.get('http://www.gonavy.jp/CVLocation.html', { responseType: 'text' });
+    const rows = [...String(res.data || '').matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+    const deployed = [];
+    const seenShips = new Set();
+
+    for (const row of rows) {
+      const cells = [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(c =>
+        c[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      );
+      if (cells.length < 4) continue;
+      const [ship, , remarks] = cells;
+      if (!/USS\s+.+\(CVN\s*\d+\)/i.test(ship)) continue;
+
+      const lower = remarks.toLowerCase();
+      if (/rcoh|shipyard|dpia|deactivated|return to service/.test(lower)) continue;
+
+      // Check the latest movement segment (before "-------[ Schedule ]")
+      const mainText = remarks.split('-------')[0].trim();
+      if (/returned to\s+[a-z\s,]+$/i.test(mainText) || /arrived at new homeport/i.test(mainText)) continue;
+
+      const shortName = ship.replace(/^USS\s+/i, '').trim();
+      if (seenShips.has(shortName)) continue;
+      seenShips.add(shortName);
+
+      // Extract last location phrase after last date token (e.g. 16Nov-14Dec2026, North Arabian Sea ...)
+      const segments = mainText.split(/\d{2}[A-Za-z]{3}(?:-\d{2}[A-Za-z]{3})?\d{4},?\s*/);
+      const lastLoc = (segments[segments.length - 1] || '').split(/\s+in support of|\s+while underway/i)[0].trim();
+      deployed.push({ ship: shortName, location: lastLoc.slice(0, 45) || 'Đang triển khai' });
+    }
+
+    return { count: deployed.length, deployed: deployed.slice(0, 4) };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy CSG (GoNavy):', e.message);
+    return null;
+  }
+}
+
+async function fetchGPSJam() {
+  try {
+    const res = await http.get('https://gpsjam.org/data/manifest.csv', { responseType: 'text' });
+    const lines = String(res.data || '').trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2) return null;
+    const parseRow = (line) => {
+      const [date, , count] = line.split(',');
+      return { date: (date || '').trim(), count: parseInt(count, 10) };
+    };
+    const latest = parseRow(lines[lines.length - 1]);
+    const prev = parseRow(lines[lines.length - 2]);
+    if (!latest.date || isNaN(latest.count)) return null;
+    const delta = !isNaN(prev.count) ? latest.count - prev.count : 0;
+    return { date: latest.date, count: latest.count, delta };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy GPSJam:', e.message);
+    return null;
+  }
+}
+
+async function fetchFIRMS() {
+  const key = process.env.FIRMS_MAP_KEY;
+  if (!key) return null;
+  try {
+    const res = await http.get(`https://firms.modaps.eosdis.nasa.gov/api/area/csv/${key}/VIIRS_SNPP_NRT/world/1`, {
+      responseType: 'text',
+      timeout: 12000,
+    });
+    const lines = String(res.data || '').trim().split(/\r?\n/);
+    const total = Math.max(0, lines.length - 1);
+    return { count24h: total };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy NASA FIRMS:', e.message);
+    return null;
+  }
+}
+
+async function fetchOpenSky() {
+  const clientId = process.env.OPENSKY_CLIENT_ID;
+  const clientSecret = process.env.OPENSKY_CLIENT_SECRET;
+  if (!clientId || !clientSecret) return null;
+  try {
+    const tokenRes = await http.post(
+      'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',
+      new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: clientId,
+        client_secret: clientSecret,
+      }).toString(),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+    );
+    const token = tokenRes.data?.access_token;
+    if (!token) return null;
+    const statesRes = await http.get('https://opensky-network.org/api/states/all', {
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: 12000,
+    });
+    const states = Array.isArray(statesRes.data?.states) ? statesRes.data.states : [];
+    const nowSec = statesRes.data?.time || Math.floor(Date.now() / 1000);
+
+    const squawkAlerts = [];
+    const staleList = [];
+
+    for (const s of states) {
+      const callsign = String(s[1] || s[0] || '').trim();
+      const country = String(s[2] || '').trim();
+      const lastContact = Number(s[4] || 0);
+      const onGround = Boolean(s[8]);
+      const squawk = String(s[14] || '').trim();
+
+      if (squawk === '7500' || squawk === '7600' || squawk === '7700') {
+        squawkAlerts.push({ callsign: callsign || s[0], country, squawk });
+      }
+      if (!onGround && lastContact > 0) {
+        const ageSec = nowSec - lastContact;
+        if (ageSec >= 180) {
+          staleList.push({ callsign: callsign || s[0], country, ageSec });
+        }
+      }
+    }
+
+    staleList.sort((a, b) => b.ageSec - a.ageSec);
+    return {
+      airborne: states.length,
+      squawkAlerts: squawkAlerts.slice(0, 5),
+      staleCount: staleList.length,
+      staleSample: staleList.slice(0, 3),
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy OpenSky:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, fred, outages] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, csg, gpsjam, fred, outages, firms, opensky] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
     fetchISS(),
     fetchE4B(),
+    fetchCSG(),
+    fetchGPSJam(),
     fetchFRED(),
     fetchCloudflareOutages(),
+    fetchFIRMS(),
+    fetchOpenSky(),
   ]);
 
   const raw = {
@@ -184,8 +321,12 @@ async function collectMacroAndIntel() {
     kp,
     iss,
     e4b,
+    csg,
+    gpsjam,
     fred,
     outages,
+    firms,
+    opensky,
   };
 
   const assessment = scoreIndicators(raw);
@@ -206,7 +347,11 @@ module.exports = {
   fetchNOAAKp,
   fetchISS,
   fetchE4B,
+  fetchCSG,
+  fetchGPSJam,
   fetchFRED,
   fetchCloudflareOutages,
+  fetchFIRMS,
+  fetchOpenSky,
   collectMacroAndIntel,
 };

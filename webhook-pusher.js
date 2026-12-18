@@ -268,17 +268,33 @@ async function writeSnapshotSafe(key, data) {
   try { await saveFinanceSnapshot(key, data); } catch (_) {}
 }
 
-// ─── Tỷ giá ───
+// ─── Tỷ giá (USD + DXY) ───
+async function fetchDXY() {
+  try {
+    const res = await http.get('https://query1.finance.yahoo.com/v8/finance/chart/DX-Y.NYB?range=5d&interval=1d', {
+      timeout: 8000,
+      headers: { 'User-Agent': RSS_HEADERS['User-Agent'] },
+    });
+    const price = res.data?.chart?.result?.[0]?.meta?.regularMarketPrice;
+    return typeof price === 'number' ? Number(price.toFixed(2)) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function fetchExchangeRate() {
   try {
     console.log('📡 Đang lấy tỷ giá...');
-    const res = await http.get('https://api.exchangerate-api.com/v4/latest/USD', { timeout: 8000 });
+    const [res, dxy] = await Promise.all([
+      http.get('https://api.exchangerate-api.com/v4/latest/USD', { timeout: 8000 }),
+      fetchDXY(),
+    ]);
     const r = res.data?.rates;
     if (!r?.VND) throw new Error('Dữ liệu tỷ giá không hợp lệ');
     console.log('✅ Đã lấy tỷ giá thành công.');
 
     const prev = await readSnapshotSafe('exchange');
-    const current = { VND: Number(r.VND), EUR: Number(r.EUR), JPY: Number(r.JPY) };
+    const current = { VND: Number(r.VND), EUR: Number(r.EUR), JPY: Number(r.JPY), ...(dxy !== null ? { DXY: dxy } : {}) };
     await writeSnapshotSafe('exchange', current);
 
     const lines = [
@@ -286,6 +302,9 @@ async function fetchExchangeRate() {
       `🇪🇺 EUR: \`${current.EUR}\`${formatDelta(current.EUR, prev?.EUR, { decimals: 4 })}`,
       `🇯🇵 JPY: \`${current.JPY}\`${formatDelta(current.JPY, prev?.JPY, { decimals: 2 })}`,
     ];
+    if (dxy !== null) {
+      lines.push(`🇺🇸 DXY: \`${dxy}\`${formatDelta(dxy, prev?.DXY, { decimals: 2 })}`);
+    }
     return `💸 **TỶ GIÁ NGOẠI TỆ (1 USD)**\n---\n${lines.join('\n')}`;
   } catch (e) {
     console.error('⚠️ Lỗi lấy tỷ giá: ' + e.message);
