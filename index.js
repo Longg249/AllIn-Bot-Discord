@@ -69,6 +69,7 @@ const dataStore = require('./src/data-store');
 const reminders = require('./src/reminders');
 const { autoConfigWebhook } = require('./src/github-config');
 const { CHANNELS, formatDateTime } = require('./src/config');
+const { printStartupDashboard } = require('./src/console-dashboard');
 const { pushAll } = require('./webhook-pusher');
 const { commands, deployCommands } = require('./deploy-commands');
 
@@ -116,7 +117,13 @@ client.once(Events.ClientReady, async c => {
     autoConfigWebhook(webhookUrl).catch(err => console.error('GitHub auto-config failed:', err.message));
   }
 
-  console.log(`[Startup] HUMANITY-WATCH online: ${c.user.tag} | IP: ${publicIp} | Commands: ${commands.length}`);
+  printStartupDashboard({
+    tag: c.user.tag,
+    publicIp,
+    commandCount: commands.length,
+    port: process.env.WEBHOOK_PORT || 3000,
+    intervalMin: 60,
+  });
 
   function displayWebhookStatus() {
     let latest = 0;
@@ -232,8 +239,7 @@ client.once(Events.ClientReady, async c => {
   }
 
   addTimer(() => {
-    console.log('[Cron] Hourly data update...');
-    pushAll().catch(e => console.error(`Cron update failed: ${e.message}`));
+    pushAll({ intervalMs: 60 * 60 * 1000 }).catch(e => console.error(`Cron update failed: ${e.message}`));
   }, 60 * 60 * 1000);
 
   addTimeout(() => {

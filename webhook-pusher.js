@@ -8,6 +8,7 @@ require('dotenv').config();
 const { CHANNELS, formatDateTime, formatDate } = require('./src/config');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./src/database');
 const { collectMacroAndIntel } = require('./src/intel-sources');
+const { printCycleDashboard } = require('./src/console-dashboard');
 
 const parser = new Parser({
   customFields: {
@@ -611,15 +612,17 @@ async function push(endpoint, body) {
       headers: authHeader(),
       timeout: 15000
     });
-    console.log(`✅ ${endpoint} → OK`);
+    return true;
   } catch (e) {
     const errorMsg = e.response?.data?.error || e.message;
     console.error(`❌ ${endpoint}: ${errorMsg}`);
+    return false;
   }
 }
 
-async function pushAll() {
-  console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${formatDateTime()}`);
+async function pushAll(opts = {}) {
+  const startedAt = Date.now();
+  const intervalMs = opts.intervalMs ?? null;
 
   const [news, exchange, crypto, fuel, gold, stocks, macroIntel] = await Promise.all([
     fetchNews(),
@@ -681,8 +684,19 @@ async function pushAll() {
     }));
   }
 
-  await Promise.all(tasks);
-  console.log('🏁 Chu kỳ hoàn tất.\n');
+  const results = await Promise.all(tasks);
+  const okCount = results.filter(Boolean).length;
+  const failCount = results.length - okCount;
+  printCycleDashboard({
+    raw: macroIntel?.raw,
+    assessment: macroIntel?.assessment,
+    newsCount: news.length,
+    alertsCount: allAlerts.length,
+    okCount,
+    failCount,
+    durationMs: Date.now() - startedAt,
+    nextRunAt: intervalMs ? Date.now() + intervalMs : null,
+  });
 }
 
 // ─── CLI entry point ───
@@ -695,8 +709,8 @@ if (require.main === module) {
   } else {
     const interval = parseInt(process.env.PUSH_INTERVAL || '7200000');
     console.log(`🕐 Pusher đã khởi động. Tự động cập nhật sau mỗi ${interval / 60000} phút.`);
-    setTimeout(pushAll, 5000);
-    setInterval(pushAll, interval);
+    setTimeout(() => pushAll({ intervalMs: interval }), 5000);
+    setInterval(() => pushAll({ intervalMs: interval }), interval);
   }
 }
 
