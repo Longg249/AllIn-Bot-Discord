@@ -1,6 +1,6 @@
 const axios = require('axios');
 const { formatDateTime } = require('./config');
-const { scoreIndicators, buildMacroEmbed, buildIntelEmbed, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
+const { scoreIndicators, buildMacroEmbed, buildIntelEmbed, detectCriticalAlerts, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
 
 const http = axios.create({
   timeout: 8000,
@@ -335,6 +335,7 @@ async function collectMacroAndIntel() {
     intelText: formatIntelMessage(raw, assessment),
     macroEmbeds: [buildMacroEmbed(raw, assessment)],
     intelEmbeds: [buildIntelEmbed(raw, assessment)],
+    alerts: detectCriticalAlerts(raw, assessment),
     raw,
     assessment,
   };

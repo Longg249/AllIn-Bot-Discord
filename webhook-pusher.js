@@ -596,6 +596,7 @@ async function pushAll() {
       channel: CHANNELS.INTEL_PUSH,
       content: macroIntel.intelText,
       embeds: macroIntel.intelEmbeds.map(e => e.toJSON()),
+      alerts: macroIntel.alerts,
       raw: macroIntel.raw,
     }));
   }

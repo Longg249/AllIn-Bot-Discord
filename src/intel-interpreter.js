@@ -294,12 +294,76 @@ function formatIntelMessage(data, assessment) {
   return lines.join('\n');
 }
 
+function detectCriticalAlerts(data, assessment) {
+  const alerts = [];
+  const dayKey = new Date().toISOString().slice(0, 10);
+
+  if (assessment?.score >= 6) {
+    alerts.push({
+      key: `score-red:${dayKey}`,
+      text: `🔴 **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}`,
+    });
+  }
+  if (typeof data.vix?.price === 'number' && data.vix.price > 25) {
+    alerts.push({
+      key: `vix-panic:${dayKey}`,
+      text: `📈 **VIX hoảng loạn (${data.vix.price.toFixed(2)}):** Biến động thị trường tăng vọt (>25).`,
+    });
+  }
+  if (typeof data.e4b?.count === 'number' && data.e4b.count >= 2) {
+    const cs = (data.e4b.callsigns || []).join(', ') || 'Không rõ callsign';
+    alerts.push({
+      key: `e4b:${dayKey}:${data.e4b.count}:${cs}`,
+      text: `✈️ **E-4B Nightwatch (${data.e4b.count}/4 đang bay):** ${cs}`,
+    });
+  }
+  if (typeof data.usgs?.count24h === 'number' && data.usgs.count24h >= 1 && data.usgs.latest) {
+    const l = data.usgs.latest;
+    alerts.push({
+      key: `usgs:${l.mag}:${l.place}:${l.timeText || dayKey}`,
+      text: `🌋 **Động đất mạnh M${l.mag}** tại *${l.place}*${l.tsunami ? ' (⚠️ Cảnh báo sóng thần)' : ''}`,
+    });
+  }
+  if (typeof data.kp?.value === 'number' && data.kp.value >= 5) {
+    alerts.push({
+      key: `kp:${dayKey}:${Math.floor(data.kp.value)}`,
+      text: `☀️ **Bão từ NOAA (Kp ${data.kp.value}):** Nguy cơ nhiễu GPS, vệ tinh và lưới điện.`,
+    });
+  }
+  if (typeof data.outages?.count === 'number' && data.outages.count > 0) {
+    alerts.push({
+      key: `radar:${dayKey}:${data.outages.count}`,
+      text: `🌐 **Cloudflare Radar:** Phát hiện \`${data.outages.count}\` sự cố mạng lớn.`,
+    });
+  }
+  for (const a of (data.opensky?.squawkAlerts || [])) {
+    const label = a.squawk === '7600' ? 'Mất liên lạc' : a.squawk === '7700' ? 'Khẩn cấp' : 'Không tặc / Cảnh báo';
+    alerts.push({
+      key: `squawk:${a.callsign}:${a.squawk}`,
+      text: `🆘 **Chuyến bay \`${a.callsign}\` phát mã ${a.squawk}** (${label}${a.country ? ` · ${a.country}` : ''})`,
+    });
+  }
+
+  return alerts;
+}
+
+function buildAlertEmbed(alerts) {
+  return new EmbedBuilder()
+    .setColor(0xe74c3c)
+    .setTitle('🚨 CẢNH BÁO SỰ KIỆN KHẨN CẤP (#alerts)')
+    .setDescription(alerts.map(a => `• ${a.text}`).join('\n\n'))
+    .setFooter({ text: 'HUMANITY-WATCH • Critical Alert System' })
+    .setTimestamp();
+}
+
 module.exports = {
   GLOSSARY_TEXT,
   scoreIndicators,
   getActionButtons,
   buildMacroEmbed,
   buildIntelEmbed,
+  detectCriticalAlerts,
+  buildAlertEmbed,
   formatMacroMessage,
   formatIntelMessage,
 };

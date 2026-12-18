@@ -5,7 +5,7 @@ const githubNotifier = require('./github-notifier');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
-const { getActionButtons } = require('./intel-interpreter');
+const { getActionButtons, buildAlertEmbed } = require('./intel-interpreter');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -257,8 +257,25 @@ async function handleMacroWebhook(client, data) {
   await upsertChannelMessage(client, target, 'macro', payload);
 }
 
+async function dispatchNewAlerts(client, alerts) {
+  if (!Array.isArray(alerts) || alerts.length === 0) return;
+  const saved = await getFinanceSnapshot('alerts:sent').catch(() => null);
+  const seenList = Array.isArray(saved?.keys) ? saved.keys : [];
+  const seenSet = new Set(seenList);
+
+  const fresh = alerts.filter(a => a?.key && a?.text && !seenSet.has(a.key));
+  if (fresh.length === 0) return;
+
+  const alertChannel = await client.channels.fetch(CHANNELS.ALERTS);
+  if (!alertChannel) return;
+
+  await alertChannel.send({ embeds: [buildAlertEmbed(fresh)] });
+  const updated = [...seenList, ...fresh.map(a => a.key)].slice(-100);
+  await saveFinanceSnapshot('alerts:sent', { keys: updated }).catch(() => {});
+}
+
 async function handleIntelWebhook(client, data) {
-  const { content, embeds, raw, channel } = data;
+  const { content, embeds, alerts, raw, channel } = data;
   if (!content && !embeds?.length) throw new Error('Need content or embeds');
   dataStore.setIntel(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.INTEL_PUSH;
@@ -266,4 +283,5 @@ async function handleIntelWebhook(client, data) {
     ? { content: '', embeds, components: getActionButtons() }
     : { content, components: getActionButtons() };
   await upsertChannelMessage(client, target, 'intel', payload);
+  await dispatchNewAlerts(client, alerts).catch(e => console.error('Alert dispatch error:', e.message));
 }
