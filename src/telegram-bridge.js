@@ -11,6 +11,8 @@ function getTelegramConfig(slotGroup = 'default') {
     finance: process.env.TG_CHAT_FINANCE,
     macro: process.env.TG_CHAT_MACRO,
     intel: process.env.TG_CHAT_INTEL,
+    intel_strategic: process.env.TG_CHAT_INTEL_STRATEGIC || process.env.TG_CHAT_INTEL,
+    intel_geo: process.env.TG_CHAT_INTEL_GEO || process.env.TG_CHAT_INTEL,
     alerts: process.env.TG_CHAT_ALERTS,
     osint_feed: process.env.TG_CHAT_OSINT,
   };
@@ -18,6 +20,8 @@ function getTelegramConfig(slotGroup = 'default') {
     finance: process.env.TG_TOPIC_FINANCE,
     macro: process.env.TG_TOPIC_MACRO,
     intel: process.env.TG_TOPIC_INTEL,
+    intel_strategic: process.env.TG_TOPIC_INTEL_STRATEGIC || process.env.TG_TOPIC_INTEL,
+    intel_geo: process.env.TG_TOPIC_INTEL_GEO || process.env.TG_TOPIC_INTEL,
     alerts: process.env.TG_TOPIC_ALERTS,
     osint_feed: process.env.TG_TOPIC_OSINT,
   };
@@ -129,13 +133,15 @@ async function sendTelegramAlerts(alerts) {
 
 async function syncEmbedsToTelegram(slotKey, embeds) {
   if (!Array.isArray(embeds) || embeds.length === 0) return;
+  const intelGroups = ['intel_strategic', 'intel_geo', 'intel'];
   for (let i = 0; i < embeds.length; i++) {
     const e = embeds[i]?.data || embeds[i];
     if (!e) continue;
     const title = e.title ? `<b>${escapeHtml(e.title)}</b>\n\n` : '';
     const footer = e.footer?.text ? `\n\n<i>${escapeHtml(e.footer.text)}</i>` : '';
     const html = `${title}${discordToTelegramHtml(e.description || '')}${footer}`;
-    await upsertTelegramSlot(`${slotKey}:${i}`, html, slotKey).catch(err => {
+    const targetGroup = (slotKey === 'intel' && embeds.length === 3) ? intelGroups[i] : slotKey;
+    await upsertTelegramSlot(`${slotKey}:${i}`, html, targetGroup).catch(err => {
       console.error(`Telegram ${slotKey}:${i} error:`, err.response?.data?.description || err.message);
     });
   }

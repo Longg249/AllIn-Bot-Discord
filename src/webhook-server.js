@@ -302,13 +302,16 @@ async function handleIntelWebhook(client, data) {
   dataStore.setIntel(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.INTEL_PUSH;
   if (Array.isArray(embeds) && embeds.length > 1) {
+    const channelTargets = embeds.length === 3
+      ? [CHANNELS.INTEL_STRATEGIC || target, CHANNELS.INTEL_GEO || target, target]
+      : embeds.map(() => target);
     for (let i = 0; i < embeds.length; i++) {
       const payload = {
         content: '',
         embeds: [embeds[i]],
         components: i === embeds.length - 1 ? getActionButtons() : [],
       };
-      await upsertChannelMessage(client, target, `intel:${i}`, payload);
+      await upsertChannelMessage(client, channelTargets[i], `intel:${i}`, payload);
     }
   } else {
     const payload = embeds?.length
