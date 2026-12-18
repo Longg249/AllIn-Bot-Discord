@@ -233,7 +233,14 @@ function buildIntelEmbed(data, assessment) {
     }
   }
   strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
-  strategicLines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
+  if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {
+    const parts = [];
+    if (data.aiWatch.agi) parts.push(`AGI: \`${data.aiWatch.agi.prob}%\` (*${data.aiWatch.agi.q}...*)`);
+    if (data.aiWatch.risk) parts.push(`Rủi ro AI: \`${data.aiWatch.risk.prob}%\` (*${data.aiWatch.risk.q}...*)`);
+    strategicLines.push(`🤖 **AI / AGI Watch (Manifold + FLI 2026):**\n> ${parts.join(' · ')}`);
+  } else {
+    strategicLines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
+  }
   sections.push(strategicLines.join('\n\n'));
 
   const geoLines = ['### 🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG'];

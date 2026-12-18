@@ -393,8 +393,30 @@ async function fetchOpenSky() {
   }
 }
 
+async function fetchAIWatch() {
+  try {
+    const [agiRes, riskRes] = await Promise.all([
+      http.get('https://api.manifold.markets/v0/search-markets?term=AGI+by+2030&filter=open&contractType=BINARY&sort=liquidity&limit=5', { timeout: 6000 }),
+      http.get('https://api.manifold.markets/v0/search-markets?term=AI+extinction&filter=open&contractType=BINARY&sort=liquidity&limit=5', { timeout: 6000 }),
+    ]);
+    const pickBest = (arr, kw) => (Array.isArray(arr) ? arr : []).find(
+      m => typeof m?.probability === 'number' && kw.test(String(m.question || ''))
+    );
+
+    const agi = pickBest(agiRes.data, /\bAGI\b/i);
+    const risk = pickBest(riskRes.data, /\bAI\b.*(extinction|doom|deaths|catastroph)/i);
+    return {
+      agi: agi ? { prob: Math.round(agi.probability * 100), q: agi.question.slice(0, 65) } : null,
+      risk: risk ? { prob: Math.round(risk.probability * 100), q: risk.question.slice(0, 65) } : null,
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy AI Watch (Manifold):', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, csg, gpsjam, fred, outages, firms, opensky] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, csg, gpsjam, aiWatch, fred, outages, firms, opensky] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -402,6 +424,7 @@ async function collectMacroAndIntel() {
     fetchE4B(),
     fetchCSG(),
     fetchGPSJam(),
+    fetchAIWatch(),
     fetchFRED(),
     fetchCloudflareOutages(),
     fetchFIRMS(),
@@ -418,6 +441,7 @@ async function collectMacroAndIntel() {
     e4b,
     csg,
     gpsjam,
+    aiWatch,
     fred,
     outages,
     firms,
@@ -449,5 +473,6 @@ module.exports = {
   fetchCloudflareOutages,
   fetchFIRMS,
   fetchOpenSky,
+  fetchAIWatch,
   collectMacroAndIntel,
 };
