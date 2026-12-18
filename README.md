@@ -58,6 +58,17 @@ npm start
   - `OPENSKY_CLIENT_ID` & `OPENSKY_CLIENT_SECRET` (OpenSky OAuth2: chuyến bay toàn cầu, mất tín hiệu ADS-B, Squawk khẩn cấp)
 - **Hệ thống & Deploy:** `WEBHOOK_PORT` (mặc định `3000`), `WEBHOOK_SECRET`, `SMEE_URL` (để trống/comment để tự bật Polling GitHub mỗi 15 phút), `GITHUB_TOKEN`, `GITHUB_REPO`, `BOT_TIMEZONE` (mặc định `Asia/Ho_Chi_Minh`), `SKIP_AUTO_UPDATE=1` (khi dev local).
 
+### Hướng Dẫn Lấy API Key (Miễn Phí)
+| Biến `.env` | Tính năng mở khóa | Cách lấy nhanh |
+| :--- | :--- | :--- |
+| `DISCORD_TOKEN`, `CLIENT_ID` | Khởi chạy bot & đăng ký 16 slash commands | Vào [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** → mục **Bot** lấy `Token`, mục **OAuth2 / General** lấy `Application ID` (`CLIENT_ID`). |
+| `GEMINI_API_KEY` | Nút `🤖 AI Tóm tắt tác động`, `/ask`, `/saeed` | Vào [Google AI Studio](https://aistudio.google.com/apikey) → **Create API key** → copy dán vào `.env`. |
+| `FRED_API_KEY` | NFP, CPI (YoY), Thất nghiệp, Lãi suất Fed, US 10Y | Đăng ký tài khoản miễn phí tại [FRED API Keys](https://fred.stlouisfed.org/docs/api/api_key.html) → **Request API Key** → nhận key ngay trên trang tài khoản. |
+| `CLOUDFLARE_RADAR_TOKEN` | Theo dõi sự cố sập mạng / cắt cáp quang | Vào [Cloudflare API Tokens](https://dash.cloudflare.com/profile/api-tokens) → **Create Custom Token** → cấp quyền **Account → Radar → Read**. |
+| `FIRMS_MAP_KEY` | Điểm nóng nhiệt / cháy nổ toàn cầu 24h (NASA) | Truy cập [NASA FIRMS API](https://firms.modaps.eosdis.nasa.gov/api/area/) → bấm **Get MAP_KEY** → nhập email → kiểm tra hộp thư (hoặc Spam) để lấy mã 32 ký tự. |
+| `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | Chuyến bay toàn cầu, mất tín hiệu ADS-B & Squawk `7500/7600/7700` | Đăng ký tại [OpenSky Network](https://opensky-network.org/) → vào **Account → API Clients** → tạo **OAuth2 Client** để lấy `clientId` và `clientSecret`. |
+| `GITHUB_TOKEN` *(tùy chọn)* | Tự động cấu hình GitHub Webhook theo IP/Smee | Vào [GitHub Tokens](https://github.com/settings/tokens?type=beta) → tạo Fine-grained token có quyền **Webhooks: Read & Write** trên repo. |
+
 ---
 
 ## Cấu Trúc Dự Án
