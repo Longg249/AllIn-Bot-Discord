@@ -6,6 +6,7 @@ const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = requir
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
 const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
+const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts } = require('./telegram-bridge');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -59,6 +60,25 @@ module.exports = (client) => {
       }
       status.server = { uptime: process.uptime() };
       sendJson(res, 200, status);
+      return;
+    }
+
+    if (req.method === 'GET' && reqPath === '/api/snapshot') {
+      if (SECRET) {
+        const auth = (req.headers['authorization'] || '').trim();
+        const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : auth;
+        if (!safeEqual(token, SECRET)) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+      }
+      const intel = dataStore.getIntel();
+      const macro = dataStore.getMacro();
+      sendJson(res, 200, {
+        summary: dataStore.getSnapshotSummary(),
+        raw: intel?.raw || macro?.raw || null,
+        updatedAt: intel?.updatedAt || macro?.updatedAt || null,
+      });
       return;
     }
 
@@ -210,6 +230,7 @@ async function handleFinanceWebhook(client, data) {
   if (!content) throw new Error('Need content');
   const target = channel || process.env.FINANCE_CHANNEL || CHANNELS.FINANCE_PUSH;
   await upsertChannelMessage(client, target, 'finance', content);
+  syncFinanceToTelegram(content).catch(() => {});
 }
 
 async function handleCryptoWebhook(data) {
@@ -255,6 +276,7 @@ async function handleMacroWebhook(client, data) {
     ? { content: '', embeds, components: getActionButtons() }
     : { content, components: getActionButtons() };
   await upsertChannelMessage(client, target, 'macro', payload);
+  if (embeds?.length) syncEmbedsToTelegram('macro', embeds).catch(() => {});
 }
 
 async function dispatchNewAlerts(client, alerts) {
@@ -300,11 +322,15 @@ async function handleIntelWebhook(client, data) {
     embeds: [buildApiStatusEmbed(dataStore, raw)],
   }).catch(e => console.error('Bot status update error:', e.message));
   if (raw?.osintFeed && CHANNELS.OSINT_FEED) {
+    const osintEmbed = buildSocialOsintEmbed(raw.osintFeed);
     await upsertChannelMessage(client, CHANNELS.OSINT_FEED, 'osint_feed', {
       content: '',
-      embeds: [buildSocialOsintEmbed(raw.osintFeed)],
+      embeds: [osintEmbed],
     }).catch(e => console.error('OSINT feed update error:', e.message));
+    syncEmbedsToTelegram('osint_feed', [osintEmbed]).catch(() => {});
   }
+  if (embeds?.length) syncEmbedsToTelegram('intel', embeds).catch(() => {});
+  if (alerts?.length) sendTelegramAlerts(alerts).catch(() => {});
 }
 
 module.exports.upsertChannelMessage = upsertChannelMessage;

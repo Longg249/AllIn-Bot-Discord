@@ -1,0 +1,135 @@
+const axios = require('axios');
+const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
+const { formatDateTime } = require('./config');
+
+const tgHttp = axios.create({ timeout: 10000 });
+
+function getTelegramConfig() {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  return { token, chatId };
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function discordToTelegramHtml(text) {
+  const links = [];
+  let s = String(text || '').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    const idx = links.length;
+    links.push(`<a href="${url.replace(/"/g, '&quot;')}">${escapeHtml(label)}</a>`);
+    return `\u0000LINK${idx}\u0000`;
+  });
+
+  s = s.replace(/<#\d+>/g, '').replace(/<t:(\d+):R>/g, (_, ts) => formatDateTime(Number(ts) * 1000));
+  s = escapeHtml(s);
+
+  s = s
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/(^|\s)\*([^*\n]+)\*/g, '$1<i>$2</i>')
+    .replace(/^###\s+(.+)$/gm, '<b>$1</b>')
+    .replace(/^&gt;\s?/gm, '  ')
+    .replace(/────────────────────────/g, '──────────');
+
+  s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => links[Number(idx)] || '');
+  if (s.length > 4050) s = s.slice(0, 4040) + '\n...';
+  return s;
+}
+
+async function callTelegram(token, method, payload) {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const res = await tgHttp.post(url, payload);
+  return res.data?.result;
+}
+
+async function upsertTelegramSlot(slotKey, htmlText) {
+  const { token, chatId } = getTelegramConfig();
+  if (!token || !chatId) return null;
+
+  const snapKey = `tg:${slotKey}:${chatId}`;
+  const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+  const body = {
+    chat_id: chatId,
+    text: htmlText,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+
+  if (saved?.messageId) {
+    try {
+      return await callTelegram(token, 'editMessageText', {
+        ...body,
+        message_id: saved.messageId,
+      });
+    } catch (e) {
+      const desc = String(e.response?.data?.description || e.message || '');
+      if (desc.includes('message is not modified')) return null;
+    }
+  }
+
+  const sent = await callTelegram(token, 'sendMessage', body);
+  if (sent?.message_id) {
+    await saveFinanceSnapshot(snapKey, { messageId: sent.message_id }).catch(() => {});
+  }
+  return sent;
+}
+
+async function sendTelegramAlerts(alerts) {
+  const { token, chatId } = getTelegramConfig();
+  if (!token || !chatId || !Array.isArray(alerts) || alerts.length === 0) return;
+
+  const saved = await getFinanceSnapshot(`tg:alerts_sent:${chatId}`).catch(() => null);
+  const seenList = Array.isArray(saved?.keys) ? saved.keys : [];
+  const seenSet = new Set(seenList);
+
+  const fresh = alerts.filter(a => a?.key && a?.text && !seenSet.has(a.key));
+  if (fresh.length === 0) return;
+
+  const header = `🚨 <b>CẢNH BÁO KHẨN CẤP (${formatDateTime()})</b>\n\n`;
+  const body = fresh.map(a => `• ${discordToTelegramHtml(a.text)}`).join('\n\n');
+  await callTelegram(token, 'sendMessage', {
+    chat_id: chatId,
+    text: (header + body).slice(0, 4050),
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  });
+
+  const updated = [...seenList, ...fresh.map(a => a.key)].slice(-100);
+  await saveFinanceSnapshot(`tg:alerts_sent:${chatId}`, { keys: updated }).catch(() => {});
+}
+
+async function syncEmbedsToTelegram(slotKey, embeds) {
+  if (!Array.isArray(embeds) || embeds.length === 0) return;
+  for (let i = 0; i < embeds.length; i++) {
+    const e = embeds[i]?.data || embeds[i];
+    if (!e) continue;
+    const title = e.title ? `<b>${escapeHtml(e.title)}</b>\n\n` : '';
+    const footer = e.footer?.text ? `\n\n<i>${escapeHtml(e.footer.text)}</i>` : '';
+    const html = `${title}${discordToTelegramHtml(e.description || '')}${footer}`;
+    await upsertTelegramSlot(`${slotKey}:${i}`, html).catch(err => {
+      console.error(`Telegram ${slotKey}:${i} error:`, err.response?.data?.description || err.message);
+    });
+  }
+}
+
+async function syncFinanceToTelegram(content) {
+  if (!content) return;
+  const html = `💰 <b>TÀI CHÍNH (#financial)</b>\n\n${discordToTelegramHtml(content)}`;
+  await upsertTelegramSlot('finance', html).catch(err => {
+    console.error('Telegram finance error:', err.response?.data?.description || err.message);
+  });
+}
+
+module.exports = {
+  getTelegramConfig,
+  discordToTelegramHtml,
+  upsertTelegramSlot,
+  sendTelegramAlerts,
+  syncEmbedsToTelegram,
+  syncFinanceToTelegram,
+};
