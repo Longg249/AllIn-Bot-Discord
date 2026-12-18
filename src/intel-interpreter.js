@@ -124,63 +124,102 @@ function formatMacroMessage(data, assessment) {
 
   if (data.vix) {
     const diff = data.vix.price - data.vix.prevClose;
+    const pct = data.vix.prevClose ? (diff / data.vix.prevClose) * 100 : 0;
     const sign = diff >= 0 ? '+' : '';
     const icon = data.vix.price > 25 ? '🔴' : data.vix.price >= 15 ? '🟡' : '🟢';
-    lines.push(`${icon} **VIX (Sợ hãi):** \`${data.vix.price.toFixed(2)}\` (${sign}${diff.toFixed(2)})`);
+    const state = data.vix.price > 25
+      ? 'Hoảng loạn (>25) → USD/Vàng ↑, Crypto/CK ↓'
+      : data.vix.price >= 15
+        ? 'Thận trọng (15–25) → Dòng tiền phòng thủ nhẹ'
+        : 'Êm ả (<15) → Ưu tiên tài sản rủi ro';
+    lines.push(`${icon} **VIX (Chỉ số Sợ hãi):** \`${data.vix.price.toFixed(2)}\` (${sign}${diff.toFixed(2)} / ${sign}${pct.toFixed(2)}%)`);
+    lines.push(`└ *Trạng thái:* ${state}`);
   } else {
-    lines.push('⚪ **VIX (Sợ hãi):** *Chưa có dữ liệu*');
+    lines.push('⚪ **VIX (Chỉ số Sợ hãi):** *Chưa có dữ liệu*');
   }
 
   if (data.fred) {
-    lines.push(`💼 **NFP (Việc làm Mỹ):** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng)`);
-    lines.push(`🔥 **CPI (Lạm phát YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` | **Thất nghiệp:** \`${data.fred.unrate}%\``);
+    const cpiIcon = data.fred.cpiYoY >= 3.0 ? '🔴' : '🟢';
+    const nfpIcon = data.fred.nfpChangeK > 200 ? '🔴' : '🟢';
+    lines.push(`${nfpIcon} **NFP (Việc làm Mỹ):** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng)`);
+    lines.push(`${cpiIcon} **CPI (Lạm phát YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` *(ngưỡng nóng >=3.0%)* | **Thất nghiệp:** \`${data.fred.unrate}%\``);
   } else {
     lines.push('💼 **NFP / CPI / Thất nghiệp (FRED):** *Chưa cấu hình `FRED_API_KEY`*');
+    lines.push('└ *Ngưỡng:* NFP nóng (>+200K) hoặc CPI >=3.0% → Fed giữ lãi suất cao, USD ↑');
   }
 
   lines.push('');
   lines.push(`🎯 **Điểm rủi ro tổng hợp:** **${assessment.level}** (\`${assessment.score}\` điểm)`);
-  lines.push(`💡 *Tác động:* ${assessment.impact}`);
+  lines.push(`💡 *Tác động thị trường:* ${assessment.impact}`);
   return lines.join('\n');
 }
 
 function formatIntelMessage(data, assessment) {
   const lines = ['🛰️ **GIÁM SÁT NHÂN LOẠI (#global-intel)**', '---'];
 
+  lines.push('**👥 Nhân Khẩu & Lương Thực**');
   if (data.population) {
-    lines.push(`👥 **Dân số thế giới (ước tính):** \`${data.population.count.toLocaleString('en-US')}\` *(~+${data.population.perSec}/giây)*`);
+    const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
+    lines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
   }
-  lines.push(`🌾 **An ninh lương thực (FAO/GHI 2026):** \`${data.baselines.hunger.hungry}\` người thiếu đói (\`${data.baselines.hunger.pct}\`) | Điểm GHI: \`${data.baselines.hunger.ghi}\``);
+  const h = data.baselines.hunger;
+  lines.push(`• **An ninh lương thực (FAO/GHI 2026):** \`${h.hungry}\` thiếu đói (\`${h.pct}\`) | \`${h.insecure}\` mất an ninh lương thực | GHI \`${h.ghi}\``);
+  lines.push(`└ *Điểm nóng:* ${h.hotspots}`);
 
-  const e4bLine = data.e4b
-    ? `${data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢'} **E-4B Nightwatch:** \`${data.e4b.count}/4\` đang bay${data.e4b.callsigns.length ? ` (${data.e4b.callsigns.join(', ')})` : ''}`
-    : '⚪ **E-4B Nightwatch:** *Không lấy được dữ liệu*';
-  lines.push(e4bLine);
-  lines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\` | 🤖 **AI/AGI:** ${data.baselines.aiWatch}`);
+  lines.push('');
+  lines.push('**☢️ An Ninh Chiến Lược & AI**');
+  if (data.e4b) {
+    const eIcon = data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢';
+    const eNote = data.e4b.count >= 2
+      ? 'Cảnh giác quân sự cao'
+      : data.e4b.count === 1
+        ? '1 chiếc đang hoạt động'
+        : 'Bình thường (ngưỡng cảnh báo >=2 chiếc)';
+    lines.push(`${eIcon} **E-4B Nightwatch:** \`${data.e4b.count}/4\` đang bay${data.e4b.callsigns.length ? ` (${data.e4b.callsigns.join(', ')})` : ''} — *${eNote}*`);
+  } else {
+    lines.push('⚪ **E-4B Nightwatch:** *Không lấy được dữ liệu*');
+  }
+  lines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
+  lines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
 
+  lines.push('');
+  lines.push('**🌍 Địa Chất, Không Gian & Hạ Tầng**');
   if (data.usgs) {
     const uIcon = data.usgs.count24h >= 1 ? '🔴' : '🟢';
-    const latest = data.usgs.latest
-      ? `Mới nhất: \`M${data.usgs.latest.mag}\` tại *${data.usgs.latest.place}*`
-      : 'Không có trận >=6.0M gần đây';
-    lines.push(`${uIcon} **Động đất USGS >=6.0M (24h):** \`${data.usgs.count24h}\` trận — ${latest}`);
+    let detail = 'Không có trận >=6.0M gần đây';
+    if (data.usgs.latest) {
+      const l = data.usgs.latest;
+      const meta = [
+        l.depthKm !== null ? `sâu ${l.depthKm} km` : null,
+        l.timeText || null,
+        l.tsunami ? '⚠️ Có cảnh báo sóng thần' : null,
+      ].filter(Boolean).join(' · ');
+      detail = `Mới nhất \`M${l.mag}\` tại *${l.place}*${meta ? ` (${meta})` : ''}`;
+    }
+    lines.push(`${uIcon} **Động đất USGS (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày`);
+    lines.push(`└ ${detail}`);
   }
   if (data.kp) {
     const kIcon = data.kp.value >= 5 ? '🔴' : data.kp.value >= 4 ? '🟡' : '🟢';
-    lines.push(`${kIcon} **Bão từ NOAA:** \`Kp ${data.kp.value}\` *(ngưỡng bão từ >=5)*`);
+    const kState = data.kp.value >= 5
+      ? 'Bão từ (>=5) — rủi ro GPS, vệ tinh, lưới điện'
+      : data.kp.value >= 4
+        ? 'Nhiễu từ nhẹ (4.0–4.9)'
+        : 'Yên tĩnh (<4) — tín hiệu vệ tinh/GPS ổn định';
+    lines.push(`${kIcon} **Bão từ NOAA:** \`Kp ${data.kp.value}\` — *${kState}*`);
   }
   if (data.iss) {
-    lines.push(`🛸 **Trạm ISS:** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Độ cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\``);
+    lines.push(`🛸 **Trạm ISS:** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\` · ${data.iss.visibility}`);
   }
   if (data.outages) {
-    lines.push(`${data.outages.count > 0 ? '🔴' : '🟢'} **Cloudflare Radar (Outages):** \`${data.outages.count}\` sự cố lớn`);
+    lines.push(`${data.outages.count > 0 ? '🔴' : '🟢'} **Cloudflare Radar (Outages):** \`${data.outages.count}\` sự cố mạng lớn`);
   }
 
   lines.push('');
   lines.push(`🎯 **Cảnh báo hệ thống:** **${assessment.level}** (\`${assessment.score}\` điểm)`);
-  const activeSignals = assessment.signals.filter(s => s.pts > 0).map(s => `${s.status} ${s.name}: ${s.note}`);
-  if (activeSignals.length > 0) {
-    lines.push(activeSignals.join('\n'));
+  lines.push(`💡 *Tác động:* ${assessment.impact}`);
+  if (assessment.signals.length > 0) {
+    lines.push(`📋 *Chi tiết chấm điểm:* ${assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join(' · ')}`);
   }
 
   return lines.join('\n');

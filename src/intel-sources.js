@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { formatDateTime } = require('./config');
 const { scoreIndicators, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
 
 const http = axios.create({
@@ -8,8 +9,14 @@ const http = axios.create({
 
 const BASELINES = {
   doomsdayClock: '85 giây trước nửa đêm (BAS 2026)',
-  hunger: { hungry: '645 triệu', pct: '7.8%', ghi: '18.1' },
-  aiWatch: 'Theo dõi rủi ro AGI/P(doom) & FLI AI Safety 2026',
+  hunger: {
+    hungry: '645 triệu',
+    pct: '7.8%',
+    insecure: '2.1 tỷ (25.8%)',
+    ghi: '18.1',
+    hotspots: 'Nigeria (30.6M), DRC (27.7M), Sudan (24.6M)',
+  },
+  aiWatch: 'Theo dõi AGI & P(doom) (Metaculus / FLI AI Safety 2026)',
 };
 
 const POP_START_2026 = 8266245291;
@@ -43,12 +50,22 @@ async function fetchUSGS() {
   try {
     const res = await http.get('https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&minmagnitude=6.0&limit=10');
     const features = res.data?.features || [];
-    const cutoff24h = Date.now() - 86400000;
-    const count24h = features.filter(f => (f.properties?.time || 0) >= cutoff24h).length;
-    const first = features[0]?.properties;
+    const now = Date.now();
+    const count24h = features.filter(f => (f.properties?.time || 0) >= now - 86400000).length;
+    const count7d = features.filter(f => (f.properties?.time || 0) >= now - 7 * 86400000).length;
+    const first = features[0];
+    const props = first?.properties;
+    const depthKm = first?.geometry?.coordinates?.[2];
     return {
       count24h,
-      latest: first ? { mag: Number(first.mag).toFixed(1), place: first.place || 'Unknown' } : null,
+      count7d,
+      latest: props ? {
+        mag: Number(props.mag).toFixed(1),
+        place: props.place || 'Unknown',
+        timeText: props.time ? formatDateTime(props.time) : null,
+        depthKm: typeof depthKm === 'number' ? Math.round(depthKm) : null,
+        tsunami: Boolean(props.tsunami),
+      } : null,
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy USGS:', e.message);
@@ -79,6 +96,7 @@ async function fetchISS() {
       lon: d.longitude,
       alt: Number(d.altitude || 420),
       vel: Number(d.velocity || 27600),
+      visibility: d.visibility === 'daylight' ? 'Ban ngày ☀️' : 'Vùng tối 🌑',
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy ISS:', e.message);
