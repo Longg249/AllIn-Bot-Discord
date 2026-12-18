@@ -223,9 +223,11 @@ function buildIntelEmbed(data, assessment) {
     `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
   ];
   if (data.milAir) {
+    const e6Note = data.milAir.e6bCallsigns?.length ? ` (${data.milAir.e6bCallsigns.slice(0, 2).join(', ')})` : '';
+    const cbNote = data.milAir.cobraBallCallsigns?.length ? ` (${data.milAir.cobraBallCallsigns.slice(0, 2).join(', ')})` : '';
     strategicLines.push(
-      `🛩️ **Không quân Toàn cầu (adsb.lol):** \`${data.milAir.total}\` máy bay quân sự | ` +
-      `E-6B \`${data.milAir.e6b}\` · RC-135 \`${data.milAir.rc135}\` · RQ-4 \`${data.milAir.rq4}\` · Tiếp dầu \`${data.milAir.tankers}\``
+      `🛩️ **Không quân Chiến lược (adsb.lol):** \`${data.milAir.total}\` máy bay quân sự | ` +
+      `E-6B TACAMO \`${data.milAir.e6b}\`${e6Note} · RC-135 \`${data.milAir.rc135}\` (Cobra Ball \`${data.milAir.cobraBall || 0}\`${cbNote}) · RQ-4 \`${data.milAir.rq4}\` · Tiếp dầu \`${data.milAir.tankers}\``
     );
   }
   if (data.csg) {
@@ -282,6 +284,12 @@ function buildIntelEmbed(data, assessment) {
     strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
   }
   strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
+  if (data.missileWatch && data.missileWatch.topItems?.length > 0) {
+    const itemsTxt = data.missileWatch.topItems
+      .map(m => `• *${m.title}*`)
+      .join('\n> ');
+    strategicLines.push(`🚀 **Theo dõi Tên lửa / Hạt nhân (72h):** \`${data.missileWatch.count72h}\` tin mới\n> ${itemsTxt}`);
+  }
   if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {
     const fmtMarket = (label, item) => {
       const shortQ = item.q.length > 52 ? item.q.slice(0, 49) + '...' : item.q;
@@ -314,7 +322,10 @@ function buildIntelEmbed(data, assessment) {
   if (data.gdacs) {
     const gIcon = data.gdacs.redCount > 0 ? '🔴' : data.gdacs.orangeCount > 0 ? '🟠' : '🟢';
     const topTxt = data.gdacs.topEvents.length > 0
-      ? `\n> ${data.gdacs.topEvents.map(e => `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${e.country || 'N/A'}): *${e.title}*`).join('\n> ')}`
+      ? `\n> ${data.gdacs.topEvents.map(e => {
+        const ctry = e.country && e.country.length > 32 ? e.country.slice(0, 29) + '...' : (e.country || 'N/A');
+        return `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${ctry}): *${e.title}*`;
+      }).join('\n> ')}`
       : ' — Không có cảnh báo Cam/Đỏ';
     geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${topTxt}`);
   }
@@ -339,14 +350,18 @@ function buildIntelEmbed(data, assessment) {
   }
   sections.push(geoLines.join('\n\n'));
 
-  // Slow-moving demographic & food security indicators at the bottom
-  const popLines = ['### 👥 NHÂN KHẨU & LƯƠNG THỰC *(Biến động chậm)*'];
+  // Slow-moving demographic, food security & nuclear arsenal indicators at the bottom
+  const popLines = ['### 📊 CHỈ SỐ BIẾN ĐỘNG CHẬM *(Dân số · Lương thực · Hạt nhân)*'];
   if (data.population) {
     const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
     popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
   }
   const h = data.baselines.hunger;
   popLines.push(`• **Thiếu đói (FAO 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
+  const nuc = data.baselines.nuclear;
+  if (nuc) {
+    popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
+  }
   sections.push(popLines.join('\n\n'));
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
@@ -357,10 +372,15 @@ function buildIntelEmbed(data, assessment) {
     `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
   ].filter(Boolean).join('\n\n'));
 
+  let desc = sections.join(`\n${DIVIDER}\n`);
+  if (desc.length > 4096) {
+    desc = desc.slice(0, 4090) + '\n...';
+  }
+
   return new EmbedBuilder()
     .setColor(assessment.color)
     .setTitle('🛰️ GIÁM SÁT NHÂN LOẠI (#global-intel)')
-    .setDescription(sections.join(`\n${DIVIDER}\n`))
+    .setDescription(desc)
     .setFooter({ text: 'HUMANITY-WATCH • Global OSINT Monitor' })
     .setTimestamp();
 }
@@ -400,6 +420,20 @@ function detectCriticalAlerts(data, assessment) {
     alerts.push({
       key: `e4b:${dayKey}:${data.e4b.count}:${cs}`,
       text: `✈️ **E-4B Nightwatch (${data.e4b.count}/4 đang bay):** ${cs}`,
+    });
+  }
+  if (typeof data.milAir?.cobraBall === 'number' && data.milAir.cobraBall >= 1) {
+    const cs = (data.milAir.cobraBallCallsigns || []).join(', ') || 'Không rõ callsign';
+    alerts.push({
+      key: `cobrall:${dayKey}:${data.milAir.cobraBall}:${cs}`,
+      text: `🚀 **RC-135S Cobra Ball (${data.milAir.cobraBall} chiếc đang bay):** ${cs} — máy bay đo đạc quỹ đạo tên lửa đạn đạo.`,
+    });
+  }
+  if (typeof data.milAir?.e6b === 'number' && data.milAir.e6b >= 2) {
+    const cs = (data.milAir.e6bCallsigns || []).join(', ') || 'Không rõ callsign';
+    alerts.push({
+      key: `e6b:${dayKey}:${data.milAir.e6b}:${cs}`,
+      text: `☢️ **E-6B Mercury TACAMO (${data.milAir.e6b} chiếc đang bay):** ${cs} — máy bay chuyển tiếp lệnh hạt nhân.`,
     });
   }
   if (typeof data.usgs?.count24h === 'number' && data.usgs.count24h >= 1 && data.usgs.latest) {

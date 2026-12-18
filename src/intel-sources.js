@@ -29,6 +29,13 @@ const BASELINES = {
     hotspots: 'Nigeria (30.6M), DRC (27.7M), Sudan (24.6M)',
   },
   aiWatch: 'Theo dõi AGI & P(doom) (Metaculus / FLI AI Safety 2026)',
+  nuclear: {
+    total: '~12,187',
+    deployed: '~4,012',
+    highAlert: '~2,100',
+    breakdown: 'Nga ~5,420 (1,796 triển khai) · Mỹ ~5,042 (1,770) · TQ ~620 (34) · Triều Tiên ~60',
+    source: 'SIPRI 2026',
+  },
 };
 
 const POP_START_2026 = 8266245291;
@@ -458,23 +465,63 @@ async function fetchMilAir() {
     const res = await http.get('https://api.adsb.lol/v2/mil', { timeout: 8000 });
     const ac = Array.isArray(res.data?.ac) ? res.data.ac : [];
     const e6bHex = new Set(['ae0410','ae0411','ae0412','ae0413','ae0414','ae0415','ae0416','ae0417','ae0418','ae0419','ae041a','ae041b','ae041c','ae041d','ae041e','ae041f']);
+    const cobraBallHex = new Set(['ae01d7']);
     let e6b = 0;
     let rc135 = 0;
+    let cobraBall = 0;
     let rq4 = 0;
     let tankers = 0;
+    const e6bCallsigns = [];
+    const cobraBallCallsigns = [];
 
     for (const a of ac) {
       const t = String(a.t || '').toUpperCase();
       const desc = String(a.desc || '').toUpperCase();
       const hex = String(a.hex || '').toLowerCase();
-      if (e6bHex.has(hex) || t === 'E6' || t === 'E6B' || desc.includes('E-6B')) e6b++;
-      else if (t === 'R135' || t === 'RC135' || desc.includes('RC-135')) rc135++;
-      else if (t === 'RQ4' || t === 'Q4' || desc.includes('GLOBAL HAWK')) rq4++;
-      else if (/^(K35|KC|A330|K46)/.test(t)) tankers++;
+      const cs = String(a.flight || a.hex || '').trim();
+      if (e6bHex.has(hex) || t === 'E6' || t === 'E6B' || desc.includes('E-6B')) {
+        e6b++;
+        if (cs) e6bCallsigns.push(cs);
+      } else if (cobraBallHex.has(hex) || t === 'R135S' || desc.includes('COBRA BALL') || desc.includes('RC-135S')) {
+        rc135++;
+        cobraBall++;
+        if (cs) cobraBallCallsigns.push(cs);
+      } else if (t === 'R135' || t === 'RC135' || desc.includes('RC-135')) {
+        rc135++;
+      } else if (t === 'RQ4' || t === 'Q4' || desc.includes('GLOBAL HAWK')) {
+        rq4++;
+      } else if (/^(K35|KC|A330|K46)/.test(t)) {
+        tankers++;
+      }
     }
-    return { total: ac.length, e6b, rc135, rq4, tankers };
+    return { total: ac.length, e6b, e6bCallsigns, rc135, cobraBall, cobraBallCallsigns, rq4, tankers };
   } catch (e) {
     console.error('⚠️ Lỗi lấy MilAir (adsb.lol):', e.message);
+    return null;
+  }
+}
+
+const rssParser = new Parser();
+
+async function fetchMissileWatch() {
+  try {
+    const url = 'https://news.google.com/rss/search?q=(%22ballistic+missile%22+OR+%22ICBM%22+OR+%22SLBM%22+OR+%22nuclear+test%22)+when:3d&hl=en-US&gl=US&ceid=US:en';
+    const res = await http.get(url, { timeout: 8000, responseType: 'text' });
+    const feed = await rssParser.parseString(res.data);
+    const items = (Array.isArray(feed.items) ? feed.items : [])
+      .filter(i => i?.title && !/game|movie|anime|trailer/i.test(i.title))
+      .map(i => {
+        const cleanTitle = String(i.title).replace(/\s+/g, ' ').trim();
+        return {
+          title: cleanTitle.length > 82 ? cleanTitle.slice(0, 79) + '...' : cleanTitle,
+        };
+      });
+    return {
+      count72h: items.length,
+      topItems: items.slice(0, 2),
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy Missile Watch (RSS):', e.message);
     return null;
   }
 }
@@ -612,7 +659,7 @@ async function fetchGDACS() {
 }
 
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, gdacs, fred, outages, firms, opensky] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -624,6 +671,7 @@ async function collectMacroAndIntel() {
     fetchAIWatch(),
     fetchCISAKEV(),
     fetchLaunches(),
+    fetchMissileWatch(),
     fetchGDACS(),
     fetchFRED(),
     fetchCloudflareOutages(),
@@ -645,6 +693,7 @@ async function collectMacroAndIntel() {
     aiWatch,
     cisaKev,
     launches,
+    missileWatch,
     gdacs,
     fred,
     outages,
@@ -676,6 +725,7 @@ module.exports = {
   fetchGPSJam,
   fetchCISAKEV,
   fetchLaunches,
+  fetchMissileWatch,
   fetchGDACS,
   fetchFRED,
   fetchCloudflareOutages,
