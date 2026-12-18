@@ -1,5 +1,5 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { CHANNELS } = require('./config');
+const { CHANNELS, formatDateTime } = require('./config');
 
 const GLOSSARY_TEXT =
   `📖 **TỪ ĐIỂN NHANH CHỈ SỐ VĨ MÔ & OSINT**\n\n` +
@@ -202,7 +202,7 @@ function buildMacroEmbed(data, assessment) {
     .setColor(assessment.color)
     .setTitle('🌐 KINH TẾ VĨ MÔ (#macro-economy)')
     .setDescription(sections.join(`\n${DIVIDER}\n`))
-    .setFooter({ text: 'HUMANITY-WATCH • Macro Monitor' })
+    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
     .setTimestamp();
 }
 
@@ -362,19 +362,17 @@ function buildIntelEmbeds(data, assessment) {
   if (nuc) {
     popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
   }
-  const makeEmbed = (title, bodyLines, includeTimestamp = false) => {
+  const makeEmbed = (title, bodyLines) => {
     let desc = bodyLines.join('\n\n');
     if (desc.length > 4096) {
       desc = desc.slice(0, 4090) + '\n...';
     }
-    const eb = new EmbedBuilder()
+    return new EmbedBuilder()
       .setColor(assessment.color)
       .setTitle(title)
-      .setDescription(desc);
-    if (includeTimestamp) {
-      eb.setFooter({ text: 'HUMANITY-WATCH • Global OSINT Monitor' }).setTimestamp();
-    }
-    return eb;
+      .setDescription(desc)
+      .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+      .setTimestamp();
   };
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
@@ -389,7 +387,7 @@ function buildIntelEmbeds(data, assessment) {
     `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
     `🌐 **Nguồn:** [ADS-B](https://globe.adsb.lol/) · [CSG](http://www.gonavy.jp/CVLocation.html) · [GPSJam](https://gpsjam.org/) · [KEV](https://www.cisa.gov/kev) · [USGS](https://earthquake.usgs.gov/) · [NOAA](https://www.swpc.noaa.gov/) · [Radar](https://radar.cloudflare.com/) · [FIRMS](https://firms.modaps.eosdis.nasa.gov/) · [SIPRI](https://www.sipri.org/)`,
   ].filter(Boolean);
-  const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines, true);
+  const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines);
 
   return [strategicEmbed, geoEmbed, summaryEmbed];
 }

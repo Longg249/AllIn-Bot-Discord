@@ -672,7 +672,7 @@ async function pushAll() {
 
   const combined = [exchange, crypto?.text, gold, fuel?.text, stocks].filter(Boolean).join('\n\n');
   if (combined) {
-    const footer = '\n\n*🔔 Cập nhật tự động hàng giờ*';
+    const footer = `\n\n*🔔 Cập nhật lúc ${formatDateTime()}*`;
     const maxBody = 1980 - footer.length;
     const finalMsg = (combined.length > maxBody ? combined.slice(0, maxBody - 3) + '...' : combined) + footer;
     tasks.push(push('/webhook/finance', {
