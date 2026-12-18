@@ -2,9 +2,10 @@ const http = require('http');
 const crypto = require('crypto');
 const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
-const { getNewsSubscriptions } = require('./database');
+const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
+const { getActionButtons } = require('./intel-interpreter');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -46,7 +47,7 @@ module.exports = (client) => {
     const reqPath = req.url.split('?')[0];
 
     if (req.method === 'GET' && reqPath === '/health') {
-      const sources = ['crypto', 'exchange', 'fuel', 'news'];
+      const sources = ['crypto', 'exchange', 'fuel', 'news', 'gold', 'stock', 'macro', 'intel'];
       const status = {};
       for (const key of sources) {
         const getter = `get${key.charAt(0).toUpperCase() + key.slice(1)}`;
@@ -103,6 +104,8 @@ module.exports = (client) => {
           '/webhook/tygia': () => handleExchangeWebhook(data),
           '/webhook/gold': () => handleGoldWebhook(client, data),
           '/webhook/stock': () => handleStockWebhook(data),
+          '/webhook/macro': () => handleMacroWebhook(client, data),
+          '/webhook/intel': () => handleIntelWebhook(client, data),
         };
         const handler = handlers[reqPath];
         if (handler) {
@@ -134,10 +137,28 @@ async function handleGithub(req, client, data) {
   return { ok: true };
 }
 
-async function sendToChannel(client, channelId, content) {
+async function upsertChannelMessage(client, channelId, slotKey, payload) {
   const channel = await client.channels.fetch(channelId);
   if (!channel) throw new Error(`Channel ${channelId} not found`);
-  return channel.send(content);
+
+  const snapKey = `msg:${slotKey}:${channelId}`;
+  const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+  if (saved?.messageId && channel.messages?.fetch) {
+    try {
+      const existing = await channel.messages.fetch(saved.messageId);
+      if (existing) {
+        return await existing.edit(payload);
+      }
+    } catch (_) {
+      // Message was deleted or inaccessible; send a fresh one below.
+    }
+  }
+
+  const sent = await channel.send(payload);
+  if (sent?.id) {
+    await saveFinanceSnapshot(snapKey, { messageId: sent.id }).catch(() => {});
+  }
+  return sent;
 }
 
 async function handleNewsWebhook(client, data) {
@@ -164,13 +185,13 @@ async function handleNewsWebhook(client, data) {
   let sent = 0;
   try {
     if (channel) {
-      await sendToChannel(client, channel, payload);
+      await upsertChannelMessage(client, channel, 'news', payload);
       sent = 1;
     } else {
       const subs = await getNewsSubscriptions();
       for (const sub of subs) {
         try {
-          await sendToChannel(client, sub.channel_id, payload);
+          await upsertChannelMessage(client, sub.channel_id, 'news', payload);
           sent++;
         } catch (e) {
           console.error(`News webhook: failed to send to ${sub.channel_id}:`, e.message);
@@ -188,7 +209,7 @@ async function handleFinanceWebhook(client, data) {
   const { channel, content } = data;
   if (!content) throw new Error('Need content');
   const target = channel || process.env.FINANCE_CHANNEL || CHANNELS.FINANCE_PUSH;
-  await sendToChannel(client, target, content);
+  await upsertChannelMessage(client, target, 'finance', content);
 }
 
 async function handleCryptoWebhook(data) {
@@ -215,7 +236,7 @@ async function handleGoldWebhook(client, data) {
   dataStore.setGold(content);
   if (!silent) {
     const target = channel || process.env.GOLD_CHANNEL || CHANNELS.FINANCE_PUSH;
-    await sendToChannel(client, target, content);
+    await upsertChannelMessage(client, target, 'gold', content);
   }
 }
 
@@ -223,4 +244,20 @@ async function handleStockWebhook(data) {
   const { content } = data;
   if (!content) throw new Error('Need content');
   dataStore.setStock(content);
+}
+
+async function handleMacroWebhook(client, data) {
+  const { content, raw, channel } = data;
+  if (!content) throw new Error('Need content');
+  dataStore.setMacro(content, raw || null);
+  const target = channel || CHANNELS.MACRO_PUSH;
+  await upsertChannelMessage(client, target, 'macro', { content, components: getActionButtons() });
+}
+
+async function handleIntelWebhook(client, data) {
+  const { content, raw, channel } = data;
+  if (!content) throw new Error('Need content');
+  dataStore.setIntel(content, raw || null);
+  const target = channel || CHANNELS.INTEL_PUSH;
+  await upsertChannelMessage(client, target, 'intel', { content, components: getActionButtons() });
 }

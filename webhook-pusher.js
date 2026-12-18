@@ -7,6 +7,7 @@ const { EmbedBuilder } = require('discord.js');
 require('dotenv').config();
 const { CHANNELS, formatDateTime, formatDate } = require('./src/config');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./src/database');
+const { collectMacroAndIntel } = require('./src/intel-sources');
 
 const parser = new Parser({
   customFields: {
@@ -537,13 +538,17 @@ async function push(endpoint, body) {
 async function pushAll() {
   console.log(`\n🔄 Bắt đầu chu kỳ cập nhật: ${formatDateTime()}`);
 
-  const [news, exchange, crypto, fuel, gold, stocks] = await Promise.all([
+  const [news, exchange, crypto, fuel, gold, stocks, macroIntel] = await Promise.all([
     fetchNews(),
     fetchExchangeRate(),
     fetchCrypto(),
     fetchFuel(),
     fetchGold(),
     fetchStocks(),
+    collectMacroAndIntel().catch(e => {
+      console.error('⚠️ Lỗi thu thập Macro/Intel:', e.message);
+      return null;
+    }),
   ]);
 
   const tasks = [];
@@ -559,6 +564,20 @@ async function pushAll() {
   if (fuel)     tasks.push(push('/webhook/xang',   { content: fuel }));
   if (gold)     tasks.push(push('/webhook/gold',   { content: gold, silent: true }));
   if (stocks)   tasks.push(push('/webhook/stock',  { content: stocks }));
+  if (macroIntel?.macroText) {
+    tasks.push(push('/webhook/macro', {
+      channel: CHANNELS.MACRO_PUSH,
+      content: macroIntel.macroText,
+      raw: macroIntel.raw,
+    }));
+  }
+  if (macroIntel?.intelText) {
+    tasks.push(push('/webhook/intel', {
+      channel: CHANNELS.INTEL_PUSH,
+      content: macroIntel.intelText,
+      raw: macroIntel.raw,
+    }));
+  }
 
   const combined = [exchange, crypto, gold, fuel, stocks].filter(Boolean).join('\n\n');
   if (combined) {

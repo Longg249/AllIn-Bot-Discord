@@ -5,6 +5,8 @@ const store = {
   fuel: { content: null, prevContent: null, updatedAt: null },
   gold: { content: null, prevContent: null, updatedAt: null },
   stock: { content: null, prevContent: null, updatedAt: null },
+  macro: { content: null, raw: null, updatedAt: null },
+  intel: { content: null, raw: null, updatedAt: null },
 };
 
 function parseFormattedNumber(raw) {
@@ -81,4 +83,31 @@ module.exports = {
 
   setStock: (content) => setSeries('stock', content),
   getStock: () => getSeries('stock', false),
+
+  setMacro(content, raw = null) {
+    store.macro = { content, raw, updatedAt: new Date() };
+  },
+  getMacro() {
+    return store.macro;
+  },
+
+  setIntel(content, raw = null) {
+    store.intel = { content, raw, updatedAt: new Date() };
+  },
+  getIntel() {
+    return store.intel;
+  },
+
+  getSnapshotSummary() {
+    return {
+      updatedAt: store.intel.updatedAt || store.macro.updatedAt || store.exchange.updatedAt,
+      macro: store.macro.raw || store.macro.content,
+      intel: store.intel.raw || store.intel.content,
+      exchange: store.exchange.content,
+      crypto: store.crypto.content,
+      gold: store.gold.content,
+      fuel: store.fuel.content,
+      stock: store.stock.content,
+    };
+  },
 };

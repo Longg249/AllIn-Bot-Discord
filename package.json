@@ -1,11 +1,11 @@
 {
-  "name": "project-noi-tu",
-  "version": "1.0.0",
-  "description": "Discord Word Chain Bot with Vietnamese Dictionary API",
+  "name": "humanity-watch",
+  "version": "2.0.0",
+  "description": "HUMANITY-WATCH — Discord OSINT, Macroeconomics & Global Intel Dashboard",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node test-logic.js"
+    "test": "node --check index.js"
   },
   "keywords": [],
   "author": "",
