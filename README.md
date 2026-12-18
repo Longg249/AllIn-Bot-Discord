@@ -6,21 +6,21 @@
 
 ## Kiến Trúc Kênh Discord
 
-Mỗi kênh dashboard chỉ giữ **1 tin nhắn duy nhất tự cập nhật tại chỗ** (lưu `messageId` trong SQLite, không gây trôi tin); riêng `#alerts` gửi tin nhắn mới và lưu lại toàn bộ lịch sử cảnh báo.
+Mỗi kênh dashboard giữ các tin nhắn cố định **tự sửa đè tại chỗ** (lưu `messageId` trong SQLite, không gây trôi kênh, kèm thời gian cập nhật trên từng tin); riêng `#global-intel` tách làm **3 tin nhắn theo chủ đề** để không chạm giới hạn 4096 ký tự, và `#alerts` gửi tin nhắn mới để lưu lại toàn bộ lịch sử cảnh báo.
 
 | Kênh | Chức năng chính |
 | :--- | :--- |
 | **`#financial`** | Tỷ giá (`VND`, `EUR`, `JPY`, `DXY`), Crypto (`BTC`, `ETH`, `SOL` + `Fear & Greed Index`), Giá vàng TP.HCM (`SJC`, `PNJ`, `DOJI`, `Mi Hồng`), Xăng dầu Petrolimex + Dầu thô thế giới (`WTI`, `Brent`), Chứng khoán VN (`VN-Index`, `VN30`, `HNX`, Top tăng/giảm). Hỗ trợ so sánh biến động từ lần cập nhật trước. |
 | **`#macro-economy`** | `VIX` (Chỉ số Sợ hãi), `NFP`, `CPI (YoY)`, Tỷ lệ thất nghiệp, Lãi suất Fed (`FEDFUNDS`), Lợi suất trái phiếu Mỹ 10 năm (`DGS10`), điểm rủi ro tổng hợp (`🟢`/`🟡`/`🔴`) kèm 2 nút tương tác. |
-| **`#global-intel`** | **Nhân khẩu & Lương thực:** Đồng hồ dân số 2026 (JS), FAO/GHI 2026.<br>**An ninh Chiến lược & AI:** `E-4B Nightwatch`, Không quân toàn cầu (`adsb.lol /v2/mil` — E-6B, RC-135, RQ-4, tiếp dầu), Tàu sân bay Mỹ (`CSG` từ GoNavy), Nhiễu sóng `GPSJam`, `OpenSky Network` (máy bay hoạt động, mất tín hiệu ADS-B `>=3p`, `Squawk 7500/7600/7700`), `CISA KEV` (zero-day 7 ngày), Phóng tên lửa sắp tới (`Launch Library 2`), `Doomsday Clock`, `AI / AGI Watch` (Manifold Markets + FLI 2026).<br>**Địa chất & Không gian:** Động đất `USGS >= 6.0M` (24h/7d, độ sâu, sóng thần), Thảm họa `UN GDACS` (Cam/Đỏ), Bão từ `NOAA Kp-index`, Trạm `ISS`, `Cloudflare Radar Outages`, Điểm nóng nhiệt `NASA FIRMS`. |
-| **`#alerts`** | Kênh cảnh báo biến cố khẩn cấp (chống trùng qua SQLite, giữ nguyên tin cũ): Điểm rủi ro `>= 6 🔴`, `VIX > 25`, `E-4B >= 2/4`, Động đất `>= 6.0M`, `Kp >= 5`, `Cloudflare Outages > 0`, Thảm họa `UN GDACS` cấp Đỏ, Sốc `BTC`/`WTI >= ±3%`, và theo dõi chuyển trạng thái máy bay `Squawk 7500/7600/7700` (đổi pha bay, hạ cánh, tắt mã, mất dấu radar). |
+| **`#global-intel`** | **1. An ninh Chiến lược, Không quân & AI (`intel:0`):** `E-4B Nightwatch`, Không quân chiến lược (`adsb.lol /v2/mil` — `E-6B TACAMO`, `RC-135S Cobra Ball`, `RQ-4`, tiếp dầu), Tàu sân bay Mỹ (`CSG`), Nhiễu sóng `GPSJam`, `OpenSky Network` (mất tín hiệu ADS-B `>=3p`, `Squawk 7500/7600/7700`), `CISA KEV` (7 ngày kèm CVSS, loại lỗ hổng, vendor/product, hạn vá), Phóng tên lửa (`Launch Library 2`), `Doomsday Clock`, Theo dõi Tên lửa/Hạt nhân 72h, `AI / AGI Watch` (Manifold Markets + FLI 2026).<br>**2. Địa chất, Không gian & Hạ tầng (`intel:1`):** Động đất `USGS >= 6.0M` (24h/7d, độ sâu, sóng thần), Thảm họa `UN GDACS`, Bão từ `NOAA Kp-index`, Trạm `ISS`, `Cloudflare Radar Outages` (Toàn cầu 24h & Việt Nam 7 ngày), Điểm nóng nhiệt `NASA FIRMS`.<br>**3. Tổng hợp & Biến động chậm (`intel:2`):** Dân số thế giới 2026 (JS), Thiếu đói `FAO/GHI 2026`, Kho đầu đạn hạt nhân `SIPRI 2026`, Bảng điểm rủi ro, Đối chiếu nhanh & Link nguồn OSINT. |
+| **`#alerts`** | Kênh cảnh báo biến cố khẩn cấp (chống trùng qua SQLite, giữ nguyên tin cũ): Điểm rủi ro `>= 6 🔴`, `VIX > 25`, `E-4B >= 2/4`, `E-6B TACAMO >= 2`, `RC-135S Cobra Ball >= 1`, Động đất `>= 6.0M`, `Kp >= 5`, `Cloudflare Outages > 0`, Thảm họa `UN GDACS` cấp Đỏ, Sốc `BTC`/`WTI >= ±3%`, và theo dõi chuyển trạng thái máy bay `Squawk 7500/7600/7700` (đổi pha bay, hạ cánh, tắt mã, mất dấu radar). |
 | **`#daily-news`** | Tin tức RSS Embed có ảnh thumbnail từng bài từ 6 đầu báo Việt Nam (**Tuổi Trẻ**, **Thanh Niên**, **Dân Trí**, **VietNamNet**, **GenK**, **CafeF**), tự lọc trùng bài. |
 | **`#chat-chit` & `#bot-status`** | Thực thi slash commands tra cứu, AI, nhắc nhở và theo dõi trạng thái uptime / GitHub push. |
 
 ---
 
 ## Hệ Thống Chấm Điểm Rủi Ro & Nút Tương Tác
-- **Bộ chấm điểm (`src/intel-interpreter.js`):**
+- **Bộ chấm điểm (`src/intel-interpreter.js`):** Tổng hợp từ `VIX`, `CPI`, `NFP`, `E-4B`, `USGS`, `Bão từ NOAA`, `Cloudflare Radar`, `CISA KEV`, `Squawk 7500/7600/7700` và `GPSJam`:
   - `0–2 điểm`: **🟢 BÌNH THƯỜNG**
   - `3–5 điểm`: **🟡 CẢNH GIÁC**
   - `>= 6 điểm`: **🔴 BÁO ĐỘNG ĐỎ**
