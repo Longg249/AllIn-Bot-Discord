@@ -2,7 +2,7 @@ const axios = require('axios');
 const Parser = require('rss-parser');
 const { formatDateTime } = require('./config');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
-const { scoreIndicators, buildMacroEmbed, buildIntelEmbed, detectCriticalAlerts, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
+const { scoreIndicators, buildMacroEmbed, buildIntelEmbeds, detectCriticalAlerts, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
 
 const gdacsParser = new Parser({
   customFields: {
@@ -706,7 +706,7 @@ async function collectMacroAndIntel() {
     macroText: formatMacroMessage(raw, assessment),
     intelText: formatIntelMessage(raw, assessment),
     macroEmbeds: [buildMacroEmbed(raw, assessment)],
-    intelEmbeds: [buildIntelEmbed(raw, assessment)],
+    intelEmbeds: buildIntelEmbeds(raw, assessment),
     alerts: detectCriticalAlerts(raw, assessment),
     raw,
     assessment,

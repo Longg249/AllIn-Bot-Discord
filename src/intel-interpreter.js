@@ -206,7 +206,7 @@ function buildMacroEmbed(data, assessment) {
     .setTimestamp();
 }
 
-function buildIntelEmbed(data, assessment) {
+function buildIntelEmbeds(data, assessment) {
   const sections = [];
 
   const eIcon = !data.e4b ? '⚪' : data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢';
@@ -362,28 +362,40 @@ function buildIntelEmbed(data, assessment) {
   if (nuc) {
     popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
   }
-  sections.push(popLines.join('\n\n'));
+  const makeEmbed = (title, bodyLines, includeTimestamp = false) => {
+    let desc = bodyLines.join('\n\n');
+    if (desc.length > 4096) {
+      desc = desc.slice(0, 4090) + '\n...';
+    }
+    const eb = new EmbedBuilder()
+      .setColor(assessment.color)
+      .setTitle(title)
+      .setDescription(desc);
+    if (includeTimestamp) {
+      eb.setFooter({ text: 'HUMANITY-WATCH • Global OSINT Monitor' }).setTimestamp();
+    }
+    return eb;
+  };
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
-  sections.push([
+  const strategicEmbed = makeEmbed('☢️ AN NINH CHIẾN LƯỢC, KHÔNG QUÂN & AI', strategicLines.slice(1));
+  const geoEmbed = makeEmbed('🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG', geoLines.slice(1));
+  const summaryLines = [
+    ...popLines,
+    DIVIDER,
     `### 🎯 CẢNH BÁO HỆ THỐNG: ${assessment.level} (${assessment.score} điểm)`,
     `> 💡 ${assessment.impact}`,
     breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
     `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
     `🌐 **Nguồn:** [ADS-B](https://globe.adsb.lol/) · [CSG](http://www.gonavy.jp/CVLocation.html) · [GPSJam](https://gpsjam.org/) · [KEV](https://www.cisa.gov/kev) · [USGS](https://earthquake.usgs.gov/) · [NOAA](https://www.swpc.noaa.gov/) · [Radar](https://radar.cloudflare.com/) · [FIRMS](https://firms.modaps.eosdis.nasa.gov/) · [SIPRI](https://www.sipri.org/)`,
-  ].filter(Boolean).join('\n\n'));
+  ].filter(Boolean);
+  const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines, true);
 
-  let desc = sections.join(`\n${DIVIDER}\n`);
-  if (desc.length > 4096) {
-    desc = desc.slice(0, 4090) + '\n...';
-  }
+  return [strategicEmbed, geoEmbed, summaryEmbed];
+}
 
-  return new EmbedBuilder()
-    .setColor(assessment.color)
-    .setTitle('🛰️ GIÁM SÁT NHÂN LOẠI (#global-intel)')
-    .setDescription(desc)
-    .setFooter({ text: 'HUMANITY-WATCH • Global OSINT Monitor' })
-    .setTimestamp();
+function buildIntelEmbed(data, assessment) {
+  return buildIntelEmbeds(data, assessment)[0];
 }
 
 function formatMacroMessage(data, assessment) {
@@ -522,6 +534,7 @@ module.exports = {
   getActionButtons,
   buildMacroEmbed,
   buildIntelEmbed,
+  buildIntelEmbeds,
   detectCriticalAlerts,
   buildAlertEmbed,
   formatMacroMessage,

@@ -279,9 +279,20 @@ async function handleIntelWebhook(client, data) {
   if (!content && !embeds?.length) throw new Error('Need content or embeds');
   dataStore.setIntel(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.INTEL_PUSH;
-  const payload = embeds?.length
-    ? { content: '', embeds, components: getActionButtons() }
-    : { content, components: getActionButtons() };
-  await upsertChannelMessage(client, target, 'intel', payload);
+  if (Array.isArray(embeds) && embeds.length > 1) {
+    for (let i = 0; i < embeds.length; i++) {
+      const payload = {
+        content: '',
+        embeds: [embeds[i]],
+        components: i === embeds.length - 1 ? getActionButtons() : [],
+      };
+      await upsertChannelMessage(client, target, `intel:${i}`, payload);
+    }
+  } else {
+    const payload = embeds?.length
+      ? { content: '', embeds, components: getActionButtons() }
+      : { content, components: getActionButtons() };
+    await upsertChannelMessage(client, target, 'intel', payload);
+  }
   await dispatchNewAlerts(client, alerts).catch(e => console.error('Alert dispatch error:', e.message));
 }
