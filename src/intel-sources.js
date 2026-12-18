@@ -315,7 +315,7 @@ async function fetchOpenSky() {
         byIcao.set(icao24, { icao24, callsign, country, altM, onGround, speedKmh, vRate, squawk, lat, lon });
       }
 
-      if (squawk === '7500' || squawk === '7600' || squawk === '7700') {
+      if (!onGround && (nowSec - lastContact) < 60 && (squawk === '7500' || squawk === '7600' || squawk === '7700')) {
         squawkAlerts.push({
           icao24,
           callsign,
@@ -338,11 +338,34 @@ async function fetchOpenSky() {
       }
     }
 
+    // Cross-check candidate squawk alerts with adsb.lol to filter OpenSky stale/dial-twist false positives
+    let verifiedAlerts = squawkAlerts;
+    if (squawkAlerts.length > 0) {
+      try {
+        const hexParam = squawkAlerts.map(a => a.icao24).filter(Boolean).join(',');
+        if (hexParam) {
+          const adsbRes = await http.get(`https://api.adsb.lol/v2/hex/${hexParam}`, { timeout: 6000 });
+          const adsbMap = new Map(
+            (Array.isArray(adsbRes.data?.ac) ? adsbRes.data.ac : [])
+              .map(x => [String(x.hex || '').toLowerCase(), x])
+          );
+          verifiedAlerts = squawkAlerts.filter(a => {
+            const live = adsbMap.get(a.icao24);
+            if (!live) return true; // Keep if outside adsb.lol coverage
+            const liveSq = String(live.squawk || '').trim();
+            return liveSq === '7500' || liveSq === '7600' || liveSq === '7700';
+          });
+        }
+      } catch (_) {
+        // Keep OpenSky candidates if adsb.lol check fails
+      }
+    }
+
     // Track status updates & resolutions for previously alerted emergency flights
     const emergencyUpdates = [];
     const nextTracked = {};
 
-    for (const f of squawkAlerts) {
+    for (const f of verifiedAlerts) {
       const prev = prevTracked[f.icao24];
       nextTracked[f.icao24] = {
         icao24: f.icao24,
@@ -393,7 +416,7 @@ async function fetchOpenSky() {
     staleList.sort((a, b) => b.ageSec - a.ageSec);
     return {
       airborne: states.length,
-      squawkAlerts: squawkAlerts.slice(0, 5),
+      squawkAlerts: verifiedAlerts.slice(0, 5),
       emergencyUpdates: emergencyUpdates.slice(0, 5),
       staleCount: staleList.length,
       staleSample: staleList.slice(0, 3),
