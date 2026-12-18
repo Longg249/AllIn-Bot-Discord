@@ -203,6 +203,12 @@ function buildIntelEmbed(data, assessment) {
     '### ☢️ AN NINH CHIẾN LƯỢC & AI',
     `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
   ];
+  if (data.milAir) {
+    strategicLines.push(
+      `🛩️ **Không quân Toàn cầu (adsb.lol):** \`${data.milAir.total}\` máy bay quân sự | ` +
+      `E-6B \`${data.milAir.e6b}\` · RC-135 \`${data.milAir.rc135}\` · RQ-4 \`${data.milAir.rq4}\` · Tiếp dầu \`${data.milAir.tankers}\``
+    );
+  }
   if (data.csg) {
     const csgSummary = data.csg.deployed.length > 0
       ? data.csg.deployed.map(c => `\`${c.ship}\` (${c.location})`).join(' · ')
@@ -231,6 +237,13 @@ function buildIntelEmbed(data, assessment) {
     } else {
       strategicLines.push(`🟢 **Squawk 7500/7600/7700:** \`0\` chuyến bay khẩn cấp / mất liên lạc`);
     }
+  }
+  if (data.cisaKev) {
+    const latestTxt = data.cisaKev.latestId ? ` · Mới nhất \`${data.cisaKev.latestId}\` (${data.cisaKev.latestDate})` : '';
+    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${data.cisaKev.recent7d}\` zero-day khai thác thực tế (7 ngày)${latestTxt}`);
+  }
+  if (data.launches) {
+    strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
   }
   strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
   if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {

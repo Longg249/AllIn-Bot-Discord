@@ -415,16 +415,81 @@ async function fetchAIWatch() {
   }
 }
 
+async function fetchMilAir() {
+  try {
+    const res = await http.get('https://api.adsb.lol/v2/mil', { timeout: 8000 });
+    const ac = Array.isArray(res.data?.ac) ? res.data.ac : [];
+    const e6bHex = new Set(['ae0410','ae0411','ae0412','ae0413','ae0414','ae0415','ae0416','ae0417','ae0418','ae0419','ae041a','ae041b','ae041c','ae041d','ae041e','ae041f']);
+    let e6b = 0;
+    let rc135 = 0;
+    let rq4 = 0;
+    let tankers = 0;
+
+    for (const a of ac) {
+      const t = String(a.t || '').toUpperCase();
+      const desc = String(a.desc || '').toUpperCase();
+      const hex = String(a.hex || '').toLowerCase();
+      if (e6bHex.has(hex) || t === 'E6' || t === 'E6B' || desc.includes('E-6B')) e6b++;
+      else if (t === 'R135' || t === 'RC135' || desc.includes('RC-135')) rc135++;
+      else if (t === 'RQ4' || t === 'Q4' || desc.includes('GLOBAL HAWK')) rq4++;
+      else if (/^(K35|KC|A330|K46)/.test(t)) tankers++;
+    }
+    return { total: ac.length, e6b, rc135, rq4, tankers };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy MilAir (adsb.lol):', e.message);
+    return null;
+  }
+}
+
+async function fetchCISAKEV() {
+  try {
+    const res = await http.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', { timeout: 8000 });
+    const list = Array.isArray(res.data?.vulnerabilities) ? res.data.vulnerabilities : [];
+    const cutoff = Date.now() - 7 * 86400000;
+    const recent = list.filter(v => v.dateAdded && new Date(v.dateAdded).getTime() >= cutoff);
+    const latest = list[0];
+    return {
+      total: list.length,
+      recent7d: recent.length,
+      latestId: latest?.cveID || null,
+      latestDate: latest?.dateAdded || null,
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy CISA KEV:', e.message);
+    return null;
+  }
+}
+
+async function fetchLaunches() {
+  try {
+    const res = await http.get('https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=3', { timeout: 8000 });
+    const list = Array.isArray(res.data?.results) ? res.data.results : [];
+    if (list.length === 0) return null;
+    const next = list[0];
+    return {
+      name: String(next.name || 'Unknown').slice(0, 55),
+      netText: next.net ? formatDateTime(next.net) : 'N/A',
+      provider: next.launch_service_provider?.name || '',
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy Launch Library:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, csg, gpsjam, aiWatch, fred, outages, firms, opensky] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, fred, outages, firms, opensky] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
     fetchISS(),
     fetchE4B(),
+    fetchMilAir(),
     fetchCSG(),
     fetchGPSJam(),
     fetchAIWatch(),
+    fetchCISAKEV(),
+    fetchLaunches(),
     fetchFRED(),
     fetchCloudflareOutages(),
     fetchFIRMS(),
@@ -439,9 +504,12 @@ async function collectMacroAndIntel() {
     kp,
     iss,
     e4b,
+    milAir,
     csg,
     gpsjam,
     aiWatch,
+    cisaKev,
+    launches,
     fred,
     outages,
     firms,
@@ -467,8 +535,11 @@ module.exports = {
   fetchNOAAKp,
   fetchISS,
   fetchE4B,
+  fetchMilAir,
   fetchCSG,
   fetchGPSJam,
+  fetchCISAKEV,
+  fetchLaunches,
   fetchFRED,
   fetchCloudflareOutages,
   fetchFIRMS,
