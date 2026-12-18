@@ -72,6 +72,7 @@ const { CHANNELS, formatDateTime } = require('./src/config');
 const { printStartupDashboard } = require('./src/console-dashboard');
 const { buildApiStatusEmbed } = require('./src/intel-interpreter');
 const { upsertChannelMessage } = require('./src/webhook-server');
+const { startTelegramCallbackListener } = require('./src/telegram-bridge');
 const { pushAll } = require('./webhook-pusher');
 const { commands, deployCommands } = require('./deploy-commands');
 
@@ -220,6 +221,9 @@ client.once(Events.ClientReady, async c => {
     }
     console.log(`[Smee] Forwarding ${process.env.SMEE_URL} -> 127.0.0.1:${port}`);
   }
+
+  const stopTelegramListener = startTelegramCallbackListener(dataStore);
+  onCleanup(() => stopTelegramListener());
 
   addTimer(() => {
     pushAll({ intervalMs: 60 * 60 * 1000 }).catch(e => console.error(`Cron update failed: ${e.message}`));

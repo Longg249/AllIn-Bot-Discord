@@ -229,7 +229,7 @@ async function handleFinanceWebhook(client, data) {
   const { channel, content } = data;
   if (!content) throw new Error('Need content');
   const target = channel || process.env.FINANCE_CHANNEL || CHANNELS.FINANCE_PUSH;
-  await upsertChannelMessage(client, target, 'finance', content);
+  await upsertChannelMessage(client, target, 'finance', { content, components: getActionButtons('finance') });
   syncFinanceToTelegram(content).catch(() => {});
 }
 
@@ -273,8 +273,8 @@ async function handleMacroWebhook(client, data) {
   dataStore.setMacro(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.MACRO_PUSH;
   const payload = embeds?.length
-    ? { content: '', embeds, components: getActionButtons() }
-    : { content, components: getActionButtons() };
+    ? { content: '', embeds, components: getActionButtons('macro') }
+    : { content, components: getActionButtons('macro') };
   await upsertChannelMessage(client, target, 'macro', payload);
   if (embeds?.length) syncEmbedsToTelegram('macro', embeds).catch(() => {});
 }
@@ -305,18 +305,19 @@ async function handleIntelWebhook(client, data) {
     const channelTargets = embeds.length === 3
       ? [CHANNELS.INTEL_STRATEGIC || target, CHANNELS.INTEL_GEO || target, target]
       : embeds.map(() => target);
+    const scopes = embeds.length === 3 ? ['strategic', 'geo', 'summary'] : embeds.map(() => 'summary');
     for (let i = 0; i < embeds.length; i++) {
       const payload = {
         content: '',
         embeds: [embeds[i]],
-        components: i === embeds.length - 1 ? getActionButtons() : [],
+        components: getActionButtons(scopes[i]),
       };
       await upsertChannelMessage(client, channelTargets[i], `intel:${i}`, payload);
     }
   } else {
     const payload = embeds?.length
-      ? { content: '', embeds, components: getActionButtons() }
-      : { content, components: getActionButtons() };
+      ? { content: '', embeds, components: getActionButtons('summary') }
+      : { content, components: getActionButtons('summary') };
     await upsertChannelMessage(client, target, 'intel', payload);
   }
   await dispatchNewAlerts(client, alerts).catch(e => console.error('Alert dispatch error:', e.message));
@@ -329,6 +330,7 @@ async function handleIntelWebhook(client, data) {
     await upsertChannelMessage(client, CHANNELS.OSINT_FEED, 'osint_feed', {
       content: '',
       embeds: [osintEmbed],
+      components: getActionButtons('osint_feed'),
     }).catch(e => console.error('OSINT feed update error:', e.message));
     syncEmbedsToTelegram('osint_feed', [osintEmbed]).catch(() => {});
   }

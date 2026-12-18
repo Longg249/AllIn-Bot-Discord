@@ -135,7 +135,7 @@ function scoreIndicators(data) {
   return { score, level, color, impact, signals };
 }
 
-function getActionButtons() {
+function getActionButtons(scope = 'summary') {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -143,11 +143,27 @@ function getActionButtons() {
         .setLabel('📖 Từ điển nhanh')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
-        .setCustomId('intel_ai_summary')
+        .setCustomId(`intel_ai_summary:${scope}`)
         .setLabel('🤖 AI Tóm tắt tác động')
         .setStyle(ButtonStyle.Primary),
     ),
   ];
+}
+
+function buildAiSummaryPrompt(scope, snap) {
+  const scopeFocus = {
+    strategic: 'trọng tâm là An ninh Chiến lược, Không quân (E-4B, E-6B, Cobra Ball, CSG), GPSJam, Squawk và lỗ hổng CISA KEV',
+    geo: 'trọng tâm là Địa chất, Không gian & Hạ tầng (USGS, UN GDACS, NOAA Kp, Cloudflare Radar, NASA FIRMS)',
+    osint_feed: 'trọng tâm là các tin nóng X / Bluesky OSINT mới nhất và tác động địa chính trị / thị trường',
+    finance: 'trọng tâm là Tỷ giá, Crypto, Giá vàng, Xăng dầu và Chứng khoán VN',
+    macro: 'trọng tâm là Vĩ mô Mỹ (VIX, NFP, CPI, Thất nghiệp, Fed Funds, US 10Y)',
+    summary: 'tổng hợp toàn cảnh Vĩ mô, OSINT, Rủi ro hệ thống và Thị trường',
+  }[scope] || 'tổng hợp toàn cảnh Vĩ mô, OSINT và Thị trường';
+
+  return (
+    `Hãy tóm tắt ngắn gọn trong 3-4 gạch đầu dòng bằng tiếng Việt (${scopeFocus}) nêu rõ tác động trực tiếp đến USD, Vàng, Crypto và đời sống dựa trên dữ liệu mới nhất sau:\n` +
+    JSON.stringify(snap).slice(0, 3500)
+  );
 }
 
 const DIVIDER = '────────────────────────';
@@ -406,7 +422,7 @@ function buildIntelEmbeds(data, assessment) {
     `### 🎯 CẢNH BÁO HỆ THỐNG: ${assessment.level} (${assessment.score} điểm)`,
     `> 💡 ${assessment.impact}`,
     breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
-    `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
+    `🔗 **Đối chiếu nhanh:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
     `🌐 **Nguồn:** [ADS-B](https://globe.adsb.lol/) · [CSG](http://www.gonavy.jp/CVLocation.html) · [GPSJam](https://gpsjam.org/) · [KEV](https://www.cisa.gov/kev) · [USGS](https://earthquake.usgs.gov/) · [NOAA](https://www.swpc.noaa.gov/) · [Radar](https://radar.cloudflare.com/) · [FIRMS](https://firms.modaps.eosdis.nasa.gov/) · [SIPRI](https://www.sipri.org/)`,
   ].filter(Boolean);
   const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines);
@@ -648,6 +664,7 @@ module.exports = {
   GLOSSARY_TEXT,
   scoreIndicators,
   getActionButtons,
+  buildAiSummaryPrompt,
   buildMacroEmbed,
   buildIntelEmbed,
   buildIntelEmbeds,

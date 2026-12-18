@@ -6,7 +6,7 @@ const reminders = require('./reminders');
 const { CHANNELS, formatDateTime } = require('./config');
 const { fetchNews, buildNewsPayload } = require('../webhook-pusher');
 const { collectMacroAndIntel } = require('./intel-sources');
-const { GLOSSARY_TEXT, getActionButtons } = require('./intel-interpreter');
+const { GLOSSARY_TEXT, getActionButtons, buildAiSummaryPrompt } = require('./intel-interpreter');
 
 function truncate(text, maxLen = 1950) {
   return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
@@ -153,16 +153,15 @@ async function handleIntelButton(interaction) {
     return;
   }
 
-  if (interaction.customId === 'intel_ai_summary') {
+  if (interaction.customId.startsWith('intel_ai_summary')) {
     await interaction.deferReply({ ephemeral: true });
+    const scope = interaction.customId.split(':')[1] || 'summary';
     const snap = dataStore.getSnapshotSummary();
     if (!process.env.GEMINI_API_KEY) {
       await interaction.editReply('🤖 Chưa cấu hình `GEMINI_API_KEY` để tạo tóm tắt AI.');
       return;
     }
-    const prompt =
-      `Hãy tóm tắt ngắn gọn trong 3-4 gạch đầu dòng bằng tiếng Việt tác động trực tiếp đến USD, Vàng, Crypto và đời sống dựa trên dữ liệu mới nhất sau:\n` +
-      JSON.stringify(snap).slice(0, 3500);
+    const prompt = buildAiSummaryPrompt(scope, snap);
     const response = await ai.askAI(interaction.user.id, prompt, {
       systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
     });

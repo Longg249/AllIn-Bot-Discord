@@ -1,6 +1,8 @@
 const axios = require('axios');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { formatDateTime } = require('./config');
+const { GLOSSARY_TEXT, buildAiSummaryPrompt } = require('./intel-interpreter');
+const ai = require('./ai');
 
 const tgHttp = axios.create({ timeout: 10000 });
 
@@ -68,18 +70,26 @@ async function callTelegram(token, method, payload) {
   return res.data?.result;
 }
 
-async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null) {
+async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope = null) {
   const group = slotGroup || slotKey.split(':')[0];
   const { token, chatId, threadId } = getTelegramConfig(group);
   if (!token || !chatId) return null;
 
   const snapKey = `tg:${slotKey}:${chatId}:${threadId || 0}`;
   const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+  const scope = aiScope || group;
+  const replyMarkup = {
+    inline_keyboard: [[
+      { text: '📖 Từ điển nhanh', callback_data: 'tg_glossary' },
+      { text: '🤖 AI Tóm tắt tác động', callback_data: `tg_ai:${scope}` },
+    ]],
+  };
   const body = {
     chat_id: chatId,
     text: htmlText,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
+    reply_markup: replyMarkup,
   };
   if (threadId) body.message_thread_id = threadId;
 
@@ -91,6 +101,7 @@ async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null) {
         text: htmlText,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
+        reply_markup: replyMarkup,
       });
     } catch (e) {
       const desc = String(e.response?.data?.description || e.message || '');
@@ -134,6 +145,7 @@ async function sendTelegramAlerts(alerts) {
 async function syncEmbedsToTelegram(slotKey, embeds) {
   if (!Array.isArray(embeds) || embeds.length === 0) return;
   const intelGroups = ['intel_strategic', 'intel_geo', 'intel'];
+  const intelScopes = ['strategic', 'geo', 'summary'];
   for (let i = 0; i < embeds.length; i++) {
     const e = embeds[i]?.data || embeds[i];
     if (!e) continue;
@@ -141,7 +153,8 @@ async function syncEmbedsToTelegram(slotKey, embeds) {
     const footer = e.footer?.text ? `\n\n<i>${escapeHtml(e.footer.text)}</i>` : '';
     const html = `${title}${discordToTelegramHtml(e.description || '')}${footer}`;
     const targetGroup = (slotKey === 'intel' && embeds.length === 3) ? intelGroups[i] : slotKey;
-    await upsertTelegramSlot(`${slotKey}:${i}`, html, targetGroup).catch(err => {
+    const aiScope = (slotKey === 'intel' && embeds.length === 3) ? intelScopes[i] : slotKey;
+    await upsertTelegramSlot(`${slotKey}:${i}`, html, targetGroup, aiScope).catch(err => {
       console.error(`Telegram ${slotKey}:${i} error:`, err.response?.data?.description || err.message);
     });
   }
@@ -150,9 +163,79 @@ async function syncEmbedsToTelegram(slotKey, embeds) {
 async function syncFinanceToTelegram(content) {
   if (!content) return;
   const html = `💰 <b>TÀI CHÍNH (#financial)</b>\n\n${discordToTelegramHtml(content)}`;
-  await upsertTelegramSlot('finance', html, 'finance').catch(err => {
+  await upsertTelegramSlot('finance', html, 'finance', 'finance').catch(err => {
     console.error('Telegram finance error:', err.response?.data?.description || err.message);
   });
+}
+
+function startTelegramCallbackListener(dataStore) {
+  const { token } = getTelegramConfig();
+  if (!token) return () => {};
+  let stopped = false;
+  let offset = 0;
+
+  const poll = async () => {
+    while (!stopped) {
+      try {
+        const res = await tgHttp.get(`https://api.telegram.org/bot${token}/getUpdates`, {
+          params: { offset, timeout: 25, allowed_updates: JSON.stringify(['callback_query']) },
+          timeout: 32000,
+        });
+        const updates = Array.isArray(res.data?.result) ? res.data.result : [];
+        for (const upd of updates) {
+          offset = Math.max(offset, upd.update_id + 1);
+          const cq = upd.callback_query;
+          if (!cq?.data || !cq?.message?.chat?.id) continue;
+
+          const chatId = cq.message.chat.id;
+          const threadId = cq.message.message_thread_id;
+          const userId = `tg:${cq.from?.id || chatId}`;
+
+          if (cq.data === 'tg_glossary') {
+            await callTelegram(token, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
+            const msg = {
+              chat_id: chatId,
+              text: discordToTelegramHtml(GLOSSARY_TEXT),
+              parse_mode: 'HTML',
+              disable_web_page_preview: true,
+            };
+            if (threadId) msg.message_thread_id = threadId;
+            await callTelegram(token, 'sendMessage', msg).catch(() => {});
+          } else if (cq.data.startsWith('tg_ai:')) {
+            const scope = cq.data.split(':')[1] || 'summary';
+            await callTelegram(token, 'answerCallbackQuery', {
+              callback_query_id: cq.id,
+              text: '🤖 Đang phân tích dữ liệu...',
+            }).catch(() => {});
+
+            let replyHtml;
+            if (!process.env.GEMINI_API_KEY) {
+              replyHtml = '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.';
+            } else {
+              const prompt = buildAiSummaryPrompt(scope, dataStore.getSnapshotSummary());
+              const aiText = await ai.askAI(userId, prompt, {
+                systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
+              });
+              replyHtml = `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>\n\n${discordToTelegramHtml(aiText)}`;
+            }
+            const msg = {
+              chat_id: chatId,
+              text: replyHtml,
+              parse_mode: 'HTML',
+              disable_web_page_preview: true,
+            };
+            if (threadId) msg.message_thread_id = threadId;
+            await callTelegram(token, 'sendMessage', msg).catch(() => {});
+          }
+        }
+      } catch (e) {
+        if (!stopped) await new Promise(r => setTimeout(r, 4000));
+      }
+    }
+  };
+
+  poll();
+  return () => { stopped = true; };
 }
 
 module.exports = {
@@ -162,4 +245,5 @@ module.exports = {
   sendTelegramAlerts,
   syncEmbedsToTelegram,
   syncFinanceToTelegram,
+  startTelegramCallbackListener,
 };
