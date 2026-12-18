@@ -206,6 +206,18 @@ function buildMacroEmbed(data, assessment) {
     .setTimestamp();
 }
 
+function fmtAircraftLinks(aircraft, callsigns, limit = 3) {
+  if (Array.isArray(aircraft) && aircraft.length > 0) {
+    return aircraft.slice(0, limit)
+      .map(a => (a.hex ? `[${a.label}](https://globe.adsb.lol/?icao=${a.hex})` : `\`${a.label}\``))
+      .join(', ');
+  }
+  if (Array.isArray(callsigns) && callsigns.length > 0) {
+    return callsigns.slice(0, limit).join(', ');
+  }
+  return '';
+}
+
 function buildIntelEmbeds(data, assessment) {
   const sections = [];
 
@@ -217,14 +229,17 @@ function buildIntelEmbeds(data, assessment) {
       : data.e4b.count === 1
         ? '1 chiếc đang hoạt động'
         : 'Bình thường *(ngưỡng >=2 chiếc)*';
-  const eCountText = data.e4b ? `\`${data.e4b.count}/4\` đang bay${data.e4b.callsigns.length ? ` (${data.e4b.callsigns.join(', ')})` : ''} — ${eNote}` : eNote;
+  const eLinks = fmtAircraftLinks(data.e4b?.aircraft, data.e4b?.callsigns, 4);
+  const eCountText = data.e4b ? `\`${data.e4b.count}/4\` đang bay${eLinks ? ` (${eLinks})` : ''} — ${eNote}` : eNote;
   const strategicLines = [
     '### ☢️ AN NINH CHIẾN LƯỢC & AI',
     `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
   ];
   if (data.milAir) {
-    const e6Note = data.milAir.e6bCallsigns?.length ? ` (${data.milAir.e6bCallsigns.slice(0, 2).join(', ')})` : '';
-    const cbNote = data.milAir.cobraBallCallsigns?.length ? ` (${data.milAir.cobraBallCallsigns.slice(0, 2).join(', ')})` : '';
+    const e6Links = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 2);
+    const cbLinks = fmtAircraftLinks(data.milAir.cobraBallAircraft, data.milAir.cobraBallCallsigns, 2);
+    const e6Note = e6Links ? ` (${e6Links})` : '';
+    const cbNote = cbLinks ? ` (${cbLinks})` : '';
     strategicLines.push(
       `🛩️ **Không quân Chiến lược (adsb.lol):** \`${data.milAir.total}\` máy bay quân sự | ` +
       `E-6B TACAMO \`${data.milAir.e6b}\`${e6Note} · RC-135 \`${data.milAir.rc135}\` (Cobra Ball \`${data.milAir.cobraBall || 0}\`${cbNote}) · RQ-4 \`${data.milAir.rq4}\` · Tiếp dầu \`${data.milAir.tankers}\``
@@ -252,7 +267,8 @@ function buildIntelEmbeds(data, assessment) {
     if (alerts.length > 0) {
       const alertText = alerts.map(a => {
         const alt = typeof a.altM === 'number' ? ` · ${a.altM.toLocaleString('en-US')}m` : '';
-        return `\`${a.callsign}\` (**${a.squawk}** · ${squawkLabel(a.squawk)}${alt} · ${a.phase || ''})`;
+        const csTxt = a.icao24 ? `[${a.callsign}](https://globe.adsb.lol/?icao=${a.icao24})` : `\`${a.callsign}\``;
+        return `${csTxt} (**${a.squawk}** · ${squawkLabel(a.squawk)}${alt} · ${a.phase || ''})`;
       }).join(' · ');
       strategicLines.push(`🆘 **Squawk 7500/7600/7700:** ${alertText}`);
     } else {
@@ -269,7 +285,7 @@ function buildIntelEmbeds(data, assessment) {
         : null;
       const rwTxt = k.ransomware ? '⚠️ Ransomware' : null;
       const parts = [
-        `\`${k.latestId}\` (${k.latestDate})`,
+        `[${k.latestId}](https://nvd.nist.gov/vuln/detail/${k.latestId}) (${k.latestDate})`,
         cvssTxt,
         k.vulnType ? `Loại: **${k.vulnType}**` : null,
         target ? `Ảnh hưởng: **${target}**` : null,
@@ -315,7 +331,8 @@ function buildIntelEmbeds(data, assessment) {
         l.timeText || null,
         l.tsunami ? '⚠️ Sóng thần' : null,
       ].filter(Boolean).join(' · ');
-      detail = `Mới nhất \`M${l.mag}\` tại *${l.place}*${meta ? ` (${meta})` : ''}`;
+      const magTxt = l.url ? `[M${l.mag}](${l.url})` : `\`M${l.mag}\``;
+      detail = `Mới nhất ${magTxt} tại *${l.place}*${meta ? ` (${meta})` : ''}`;
     }
     geoLines.push(`${uIcon} **Động đất USGS (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
   }
@@ -324,7 +341,8 @@ function buildIntelEmbeds(data, assessment) {
     const topTxt = data.gdacs.topEvents.length > 0
       ? `\n> ${data.gdacs.topEvents.map(e => {
         const ctry = e.country && e.country.length > 32 ? e.country.slice(0, 29) + '...' : (e.country || 'N/A');
-        return `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${ctry}): *${e.title}*`;
+        const titleTxt = e.link ? `[${e.title}](${e.link})` : `*${e.title}*`;
+        return `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${ctry}): ${titleTxt}`;
       }).join('\n> ')}`
       : ' — Không có cảnh báo Cam/Đỏ';
     geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${topTxt}`);
@@ -363,7 +381,7 @@ function buildIntelEmbeds(data, assessment) {
     popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
   }
   const makeEmbed = (title, bodyLines) => {
-    let desc = bodyLines.join('\n\n');
+    let desc = bodyLines.join('\n\n') || '*Chưa có dữ liệu*';
     if (desc.length > 4096) {
       desc = desc.slice(0, 4090) + '\n...';
     }
@@ -427,31 +445,32 @@ function detectCriticalAlerts(data, assessment) {
     });
   }
   if (typeof data.e4b?.count === 'number' && data.e4b.count >= 2) {
-    const cs = (data.e4b.callsigns || []).join(', ') || 'Không rõ callsign';
+    const cs = fmtAircraftLinks(data.e4b.aircraft, data.e4b.callsigns, 4) || 'Không rõ callsign';
     alerts.push({
-      key: `e4b:${dayKey}:${data.e4b.count}:${cs}`,
+      key: `e4b:${dayKey}:${data.e4b.count}:${(data.e4b.callsigns || []).join(',')}`,
       text: `✈️ **E-4B Nightwatch (${data.e4b.count}/4 đang bay):** ${cs}`,
     });
   }
   if (typeof data.milAir?.cobraBall === 'number' && data.milAir.cobraBall >= 1) {
-    const cs = (data.milAir.cobraBallCallsigns || []).join(', ') || 'Không rõ callsign';
+    const cs = fmtAircraftLinks(data.milAir.cobraBallAircraft, data.milAir.cobraBallCallsigns, 3) || 'Không rõ callsign';
     alerts.push({
-      key: `cobrall:${dayKey}:${data.milAir.cobraBall}:${cs}`,
+      key: `cobrall:${dayKey}:${data.milAir.cobraBall}:${(data.milAir.cobraBallCallsigns || []).join(',')}`,
       text: `🚀 **RC-135S Cobra Ball (${data.milAir.cobraBall} chiếc đang bay):** ${cs} — máy bay đo đạc quỹ đạo tên lửa đạn đạo.`,
     });
   }
   if (typeof data.milAir?.e6b === 'number' && data.milAir.e6b >= 2) {
-    const cs = (data.milAir.e6bCallsigns || []).join(', ') || 'Không rõ callsign';
+    const cs = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 4) || 'Không rõ callsign';
     alerts.push({
-      key: `e6b:${dayKey}:${data.milAir.e6b}:${cs}`,
+      key: `e6b:${dayKey}:${data.milAir.e6b}:${(data.milAir.e6bCallsigns || []).join(',')}`,
       text: `☢️ **E-6B Mercury TACAMO (${data.milAir.e6b} chiếc đang bay):** ${cs} — máy bay chuyển tiếp lệnh hạt nhân.`,
     });
   }
   if (typeof data.usgs?.count24h === 'number' && data.usgs.count24h >= 1 && data.usgs.latest) {
     const l = data.usgs.latest;
+    const magTxt = l.url ? `[M${l.mag}](${l.url})` : `M${l.mag}`;
     alerts.push({
       key: `usgs:${l.mag}:${l.place}:${l.timeText || dayKey}`,
-      text: `🌋 **Động đất mạnh M${l.mag}** tại *${l.place}*${l.tsunami ? ' (⚠️ Cảnh báo sóng thần)' : ''}`,
+      text: `🌋 **Động đất mạnh ${magTxt}** tại *${l.place}*${l.tsunami ? ' (⚠️ Cảnh báo sóng thần)' : ''}`,
     });
   }
   if (typeof data.kp?.value === 'number' && data.kp.value >= 5) {

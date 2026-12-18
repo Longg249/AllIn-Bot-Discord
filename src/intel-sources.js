@@ -84,6 +84,7 @@ async function fetchUSGS() {
         timeText: props.time ? formatDateTime(props.time) : null,
         depthKm: typeof depthKm === 'number' ? Math.round(depthKm) : null,
         tsunami: Boolean(props.tsunami),
+        url: props.url || null,
       } : null,
     };
   } catch (e) {
@@ -127,8 +128,14 @@ async function fetchE4B() {
   try {
     const res = await http.get('https://api.adsb.lol/v2/hex/adfeb3,adfeb4,adfeb5,adfeb6');
     const ac = Array.isArray(res.data?.ac) ? res.data.ac : [];
-    const callsigns = ac.map(a => (a.flight || a.hex || '').trim()).filter(Boolean);
-    return { count: ac.length, callsigns };
+    const aircraft = ac
+      .map(a => {
+        const hex = String(a.hex || '').trim().toLowerCase();
+        const flight = String(a.flight || '').trim();
+        return { hex, label: flight || hex };
+      })
+      .filter(a => a.label);
+    return { count: ac.length, callsigns: aircraft.map(a => a.label), aircraft };
   } catch (e) {
     console.error('⚠️ Lỗi lấy E-4B Nightwatch:', e.message);
     return null;
@@ -473,19 +480,27 @@ async function fetchMilAir() {
     let tankers = 0;
     const e6bCallsigns = [];
     const cobraBallCallsigns = [];
+    const e6bAircraft = [];
+    const cobraBallAircraft = [];
 
     for (const a of ac) {
       const t = String(a.t || '').toUpperCase();
       const desc = String(a.desc || '').toUpperCase();
-      const hex = String(a.hex || '').toLowerCase();
-      const cs = String(a.flight || a.hex || '').trim();
+      const hex = String(a.hex || '').trim().toLowerCase();
+      const cs = String(a.flight || '').trim() || hex;
       if (e6bHex.has(hex) || t === 'E6' || t === 'E6B' || desc.includes('E-6B')) {
         e6b++;
-        if (cs) e6bCallsigns.push(cs);
+        if (cs) {
+          e6bCallsigns.push(cs);
+          e6bAircraft.push({ hex, label: cs });
+        }
       } else if (cobraBallHex.has(hex) || t === 'R135S' || desc.includes('COBRA BALL') || desc.includes('RC-135S')) {
         rc135++;
         cobraBall++;
-        if (cs) cobraBallCallsigns.push(cs);
+        if (cs) {
+          cobraBallCallsigns.push(cs);
+          cobraBallAircraft.push({ hex, label: cs });
+        }
       } else if (t === 'R135' || t === 'RC135' || desc.includes('RC-135')) {
         rc135++;
       } else if (t === 'RQ4' || t === 'Q4' || desc.includes('GLOBAL HAWK')) {
@@ -494,7 +509,7 @@ async function fetchMilAir() {
         tankers++;
       }
     }
-    return { total: ac.length, e6b, e6bCallsigns, rc135, cobraBall, cobraBallCallsigns, rq4, tankers };
+    return { total: ac.length, e6b, e6bCallsigns, e6bAircraft, rc135, cobraBall, cobraBallCallsigns, cobraBallAircraft, rq4, tankers };
   } catch (e) {
     console.error('⚠️ Lỗi lấy MilAir (adsb.lol):', e.message);
     return null;
