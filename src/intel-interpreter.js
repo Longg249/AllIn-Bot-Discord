@@ -223,7 +223,10 @@ function buildIntelEmbed(data, assessment) {
     const alerts = data.opensky.squawkAlerts || [];
     const squawkLabel = (code) => (code === '7600' ? 'Mất liên lạc' : code === '7700' ? 'Khẩn cấp' : 'Không tặc/Cảnh báo');
     if (alerts.length > 0) {
-      const alertText = alerts.map(a => `\`${a.callsign}\` (**${a.squawk}** · ${squawkLabel(a.squawk)})`).join(' · ');
+      const alertText = alerts.map(a => {
+        const alt = typeof a.altM === 'number' ? ` · ${a.altM.toLocaleString('en-US')}m` : '';
+        return `\`${a.callsign}\` (**${a.squawk}** · ${squawkLabel(a.squawk)}${alt} · ${a.phase || ''})`;
+      }).join(' · ');
       strategicLines.push(`🆘 **Squawk 7500/7600/7700:** ${alertText}`);
     } else {
       strategicLines.push(`🟢 **Squawk 7500/7600/7700:** \`0\` chuyến bay khẩn cấp / mất liên lạc`);
@@ -341,10 +344,43 @@ function detectCriticalAlerts(data, assessment) {
   }
   for (const a of (data.opensky?.squawkAlerts || [])) {
     const label = a.squawk === '7600' ? 'Mất liên lạc' : a.squawk === '7700' ? 'Khẩn cấp' : 'Không tặc / Cảnh báo';
+    const meta = [
+      typeof a.altM === 'number' ? `Độ cao \`${a.altM.toLocaleString('en-US')} m\`` : null,
+      typeof a.speedKmh === 'number' ? `Tốc độ \`${a.speedKmh} km/h\`` : null,
+      a.phase || null,
+      a.icao24 ? `[Theo dõi ADS-B](https://globe.adsbexchange.com/?icao=${a.icao24})` : null,
+    ].filter(Boolean).join(' · ');
     alerts.push({
-      key: `squawk:${a.callsign}:${a.squawk}`,
-      text: `🆘 **Chuyến bay \`${a.callsign}\` phát mã ${a.squawk}** (${label}${a.country ? ` · ${a.country}` : ''})`,
+      key: `squawk:${a.icao24 || a.callsign}:${a.squawk}:${dayKey}`,
+      text: `🆘 **Chuyến bay \`${a.callsign}\` phát mã ${a.squawk}** (${label}${a.country ? ` · ${a.country}` : ''})${meta ? `\n> ${meta}` : ''}`,
     });
+  }
+
+  for (const u of (data.opensky?.emergencyUpdates || [])) {
+    if (u.type === 'phase') {
+      const alt = typeof u.altM === 'number' ? ` · độ cao \`${u.altM.toLocaleString('en-US')} m\`` : '';
+      alerts.push({
+        key: `squawk-upd:${u.icao24}:${u.squawk}:${u.phase}:${dayKey}`,
+        text: `📡 **Cập nhật \`${u.callsign}\` (${u.squawk}):** ${u.prevPhase} → **${u.phase}**${alt}`,
+      });
+    } else if (u.type === 'landed') {
+      alerts.push({
+        key: `squawk-clr:${u.icao24}:${u.prevSquawk}:landed:${dayKey}`,
+        text: `🛬 **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã hạ cánh an toàn trên mặt đất.`,
+      });
+    } else if (u.type === 'cleared') {
+      const alt = typeof u.altM === 'number' ? ` · độ cao \`${u.altM.toLocaleString('en-US')} m\`` : '';
+      alerts.push({
+        key: `squawk-clr:${u.icao24}:${u.prevSquawk}:cleared:${dayKey}`,
+        text: `✅ **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã tắt mã khẩn cấp (Squawk hiện tại: \`${u.newSquawk || 'bình thường'}\`${alt}).`,
+      });
+    } else if (u.type === 'off_radar') {
+      const alt = typeof u.lastAltM === 'number' ? ` (độ cao cuối \`${u.lastAltM.toLocaleString('en-US')} m\`)` : '';
+      alerts.push({
+        key: `squawk-clr:${u.icao24}:${u.prevSquawk}:off:${dayKey}`,
+        text: `⚪ **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã rời khỏi vùng phủ radar OpenSky${alt}.`,
+      });
+    }
   }
 
   return alerts;

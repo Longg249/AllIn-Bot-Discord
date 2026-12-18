@@ -1,5 +1,6 @@
 const axios = require('axios');
 const { formatDateTime } = require('./config');
+const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { scoreIndicators, buildMacroEmbed, buildIntelEmbed, detectCriticalAlerts, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
 
 const http = axios.create({
@@ -249,6 +250,15 @@ async function fetchFIRMS() {
   }
 }
 
+function getFlightPhase(onGround, vRate) {
+  if (onGround) return 'Đã hạ cánh';
+  if (typeof vRate === 'number') {
+    if (vRate <= -3) return 'Đang hạ độ cao';
+    if (vRate >= 3) return 'Đang lấy độ cao';
+  }
+  return 'Đang bay bằng';
+}
+
 async function fetchOpenSky() {
   const clientId = process.env.OPENSKY_CLIENT_ID;
   const clientSecret = process.env.OPENSKY_CLIENT_SECRET;
@@ -272,31 +282,108 @@ async function fetchOpenSky() {
     const states = Array.isArray(statesRes.data?.states) ? statesRes.data.states : [];
     const nowSec = statesRes.data?.time || Math.floor(Date.now() / 1000);
 
+    const prevTracked = (await getFinanceSnapshot('alerts:emergency_flights').catch(() => null)) || {};
+    const byIcao = new Map();
     const squawkAlerts = [];
     const staleList = [];
 
     for (const s of states) {
-      const callsign = String(s[1] || s[0] || '').trim();
+      const icao24 = String(s[0] || '').trim().toLowerCase();
+      const callsign = String(s[1] || icao24).trim();
       const country = String(s[2] || '').trim();
       const lastContact = Number(s[4] || 0);
+      const lon = typeof s[5] === 'number' ? Number(s[5].toFixed(2)) : null;
+      const lat = typeof s[6] === 'number' ? Number(s[6].toFixed(2)) : null;
+      const altM = typeof s[7] === 'number' ? Math.round(s[7]) : null;
       const onGround = Boolean(s[8]);
+      const speedKmh = typeof s[9] === 'number' ? Math.round(s[9] * 3.6) : null;
+      const vRate = typeof s[11] === 'number' ? Number(s[11].toFixed(1)) : null;
       const squawk = String(s[14] || '').trim();
 
+      if (icao24) {
+        byIcao.set(icao24, { icao24, callsign, country, altM, onGround, speedKmh, vRate, squawk, lat, lon });
+      }
+
       if (squawk === '7500' || squawk === '7600' || squawk === '7700') {
-        squawkAlerts.push({ callsign: callsign || s[0], country, squawk });
+        squawkAlerts.push({
+          icao24,
+          callsign,
+          country,
+          squawk,
+          altM,
+          onGround,
+          speedKmh,
+          vRate,
+          lat,
+          lon,
+          phase: getFlightPhase(onGround, vRate),
+        });
       }
       if (!onGround && lastContact > 0) {
         const ageSec = nowSec - lastContact;
         if (ageSec >= 180) {
-          staleList.push({ callsign: callsign || s[0], country, ageSec });
+          staleList.push({ callsign, country, ageSec });
         }
       }
     }
+
+    // Track status updates & resolutions for previously alerted emergency flights
+    const emergencyUpdates = [];
+    const nextTracked = {};
+
+    for (const f of squawkAlerts) {
+      const prev = prevTracked[f.icao24];
+      nextTracked[f.icao24] = {
+        icao24: f.icao24,
+        callsign: f.callsign,
+        country: f.country,
+        squawk: f.squawk,
+        phase: f.phase,
+        altM: f.altM,
+        onGround: f.onGround,
+      };
+      if (prev && prev.squawk === f.squawk && prev.phase !== f.phase) {
+        emergencyUpdates.push({
+          type: 'phase',
+          ...f,
+          prevPhase: prev.phase,
+        });
+      }
+    }
+
+    for (const [icao24, prev] of Object.entries(prevTracked)) {
+      if (nextTracked[icao24]) continue;
+      const current = byIcao.get(icao24);
+      if (current) {
+        emergencyUpdates.push({
+          type: current.onGround ? 'landed' : 'cleared',
+          icao24,
+          callsign: current.callsign || prev.callsign,
+          country: current.country || prev.country,
+          prevSquawk: prev.squawk,
+          newSquawk: current.squawk,
+          altM: current.altM,
+          onGround: current.onGround,
+        });
+      } else {
+        emergencyUpdates.push({
+          type: 'off_radar',
+          icao24,
+          callsign: prev.callsign,
+          country: prev.country,
+          prevSquawk: prev.squawk,
+          lastAltM: prev.altM,
+        });
+      }
+    }
+
+    await saveFinanceSnapshot('alerts:emergency_flights', nextTracked).catch(() => {});
 
     staleList.sort((a, b) => b.ageSec - a.ageSec);
     return {
       airborne: states.length,
       squawkAlerts: squawkAlerts.slice(0, 5),
+      emergencyUpdates: emergencyUpdates.slice(0, 5),
       staleCount: staleList.length,
       staleSample: staleList.slice(0, 3),
     };
