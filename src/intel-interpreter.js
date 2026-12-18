@@ -288,7 +288,7 @@ function buildIntelEmbed(data, assessment) {
     const itemsTxt = data.missileWatch.topItems
       .map(m => `• *${m.title}*`)
       .join('\n> ');
-    strategicLines.push(`🚀 **Theo dõi Tên lửa / Hạt nhân (72h):** \`${data.missileWatch.count72h}\` tin mới\n> ${itemsTxt}`);
+    strategicLines.push(`🚀 [**Theo dõi Tên lửa / Hạt nhân (72h)**](https://news.google.com/search?q=ballistic+missile+OR+ICBM+OR+nuclear+test): \`${data.missileWatch.count72h}\` tin mới\n> ${itemsTxt}`);
   }
   if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {
     const fmtMarket = (label, item) => {
@@ -370,6 +370,7 @@ function buildIntelEmbed(data, assessment) {
     `> 💡 ${assessment.impact}`,
     breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
     `🔗 **Đối chiếu nhanh:** <#${CHANNELS.FINANCE_PUSH}> (Tài chính) · <#${CHANNELS.MACRO_PUSH}> (Vĩ mô) · <#${CHANNELS.ALERTS}> (Cảnh báo)`,
+    `🌐 **Nguồn:** [ADS-B](https://globe.adsb.lol/) · [CSG](http://www.gonavy.jp/CVLocation.html) · [GPSJam](https://gpsjam.org/) · [KEV](https://www.cisa.gov/kev) · [USGS](https://earthquake.usgs.gov/) · [NOAA](https://www.swpc.noaa.gov/) · [Radar](https://radar.cloudflare.com/) · [FIRMS](https://firms.modaps.eosdis.nasa.gov/) · [SIPRI](https://www.sipri.org/)`,
   ].filter(Boolean).join('\n\n'));
 
   let desc = sections.join(`\n${DIVIDER}\n`);
