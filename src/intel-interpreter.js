@@ -122,8 +122,10 @@ function getActionButtons() {
   ];
 }
 
+const DIVIDER = '────────────────────────';
+
 function buildMacroEmbed(data, assessment) {
-  const fields = [];
+  const sections = [];
 
   if (data.vix) {
     const diff = data.vix.price - data.vix.prevClose;
@@ -135,58 +137,48 @@ function buildMacroEmbed(data, assessment) {
       : data.vix.price >= 15
         ? 'Thận trọng (`15–25`) → Dòng tiền phòng thủ nhẹ'
         : 'Êm ả (`<15`) → Ưu tiên tài sản rủi ro';
-    fields.push({
-      name: `${icon} Chỉ số Sợ hãi (VIX)`,
-      value: `• **Giá:** \`${data.vix.price.toFixed(2)}\` (${sign}${diff.toFixed(2)} / ${sign}${pct.toFixed(2)}%)\n\n• **Trạng thái:** ${state}`,
-      inline: false,
-    });
+    sections.push([
+      `### ${icon} CHỈ SỐ SỢ HÃI (VIX)`,
+      `• **Giá:** \`${data.vix.price.toFixed(2)}\` (${sign}${diff.toFixed(2)} / ${sign}${pct.toFixed(2)}%)`,
+      `• **Trạng thái:** ${state}`,
+    ].join('\n\n'));
   } else {
-    fields.push({
-      name: '⚪ Chỉ số Sợ hãi (VIX)',
-      value: '*Chưa có dữ liệu*',
-      inline: false,
-    });
+    sections.push(`### ⚪ CHỈ SỐ SỢ HÃI (VIX)\n\n*Chưa có dữ liệu*`);
   }
 
   if (data.fred) {
     const cpiIcon = data.fred.cpiYoY >= 3.0 ? '🔴' : '🟢';
     const nfpIcon = data.fred.nfpChangeK > 200 ? '🔴' : '🟢';
-    fields.push({
-      name: `${nfpIcon} Việc làm Mỹ (NFP) & Thất nghiệp`,
-      value: `• **Tổng NFP:** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng)\n\n• **Thất nghiệp:** \`${data.fred.unrate}%\``,
-      inline: true,
-    });
-    fields.push({
-      name: `${cpiIcon} Lạm phát Mỹ (CPI YoY)`,
-      value: `• **CPI:** \`${data.fred.cpiYoY.toFixed(2)}%\`\n\n• **Ngưỡng:** \`>=3.0%\` là nóng`,
-      inline: true,
-    });
+    sections.push([
+      `### 💼 VIỆC LÀM & LẠM PHÁT MỸ (FRED)`,
+      `${nfpIcon} **NFP:** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng) | **Thất nghiệp:** \`${data.fred.unrate}%\``,
+      `${cpiIcon} **CPI (YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` *(ngưỡng nóng >=3.0%)*`,
+    ].join('\n\n'));
   } else {
-    fields.push({
-      name: '💼 NFP / CPI / Thất nghiệp (FRED)',
-      value: '• *Chưa cấu hình `FRED_API_KEY`*\n\n• **Ngưỡng theo dõi:** NFP `>+200K` hoặc CPI `>=3.0%` → Fed giữ lãi suất cao, USD ↑',
-      inline: false,
-    });
+    sections.push([
+      `### 💼 VIỆC LÀM & LẠM PHÁT MỸ (FRED)`,
+      `• *Chưa cấu hình \`FRED_API_KEY\`*`,
+      `• **Ngưỡng theo dõi:** NFP \`>+200K\` hoặc CPI \`>=3.0%\` → Fed giữ lãi suất cao, USD ↑`,
+    ].join('\n\n'));
   }
 
-  fields.push({
-    name: `🎯 Điểm rủi ro tổng hợp: ${assessment.level} (${assessment.score} điểm)`,
-    value: `> 💡 ${assessment.impact}`,
-    inline: false,
-  });
+  sections.push([
+    `### 🎯 ĐIỂM RỦI RO TỔNG HỢP: ${assessment.level} (${assessment.score} điểm)`,
+    `> 💡 ${assessment.impact}`,
+  ].join('\n\n'));
 
   return new EmbedBuilder()
     .setColor(assessment.color)
     .setTitle('🌐 KINH TẾ VĨ MÔ (#macro-economy)')
-    .addFields(fields)
+    .setDescription(sections.join(`\n${DIVIDER}\n`))
     .setFooter({ text: 'HUMANITY-WATCH • Macro Monitor' })
     .setTimestamp();
 }
 
 function buildIntelEmbed(data, assessment) {
-  const fields = [];
+  const sections = [];
 
-  const popLines = [];
+  const popLines = ['### 👥 NHÂN KHẨU & AN NINH LƯƠNG THỰC'];
   if (data.population) {
     const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
     popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
@@ -194,11 +186,7 @@ function buildIntelEmbed(data, assessment) {
   const h = data.baselines.hunger;
   popLines.push(`• **Thiếu đói (FAO 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\``);
   popLines.push(`• **Điểm nóng:** ${h.hotspots}`);
-  fields.push({
-    name: '👥 Nhân Khẩu & An Ninh Lương Thực',
-    value: popLines.join('\n\n'),
-    inline: false,
-  });
+  sections.push(popLines.join('\n\n'));
 
   const eIcon = !data.e4b ? '⚪' : data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢';
   const eNote = !data.e4b
@@ -209,17 +197,14 @@ function buildIntelEmbed(data, assessment) {
         ? '1 chiếc đang hoạt động'
         : 'Bình thường *(ngưỡng >=2 chiếc)*';
   const eCountText = data.e4b ? `\`${data.e4b.count}/4\` đang bay${data.e4b.callsigns.length ? ` (${data.e4b.callsigns.join(', ')})` : ''} — ${eNote}` : eNote;
-  fields.push({
-    name: '☢️ An Ninh Chiến Lược & AI',
-    value: [
-      `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
-      `☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``,
-      `🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`,
-    ].join('\n\n'),
-    inline: false,
-  });
+  sections.push([
+    '### ☢️ AN NINH CHIẾN LƯỢC & AI',
+    `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
+    `☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``,
+    `🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`,
+  ].join('\n\n'));
 
-  const geoLines = [];
+  const geoLines = ['### 🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG'];
   if (data.usgs) {
     const uIcon = data.usgs.count24h >= 1 ? '🔴' : '🟢';
     let detail = 'Không có trận >=6.0M gần đây';
@@ -249,23 +234,19 @@ function buildIntelEmbed(data, assessment) {
   if (data.outages) {
     geoLines.push(`${data.outages.count > 0 ? '🔴' : '🟢'} **Cloudflare Radar:** \`${data.outages.count}\` sự cố mạng lớn`);
   }
-  fields.push({
-    name: '🌍 Địa Chất, Không Gian & Hạ Tầng',
-    value: geoLines.join('\n\n'),
-    inline: false,
-  });
+  sections.push(geoLines.join('\n\n'));
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
-  fields.push({
-    name: `🎯 Cảnh báo hệ thống: ${assessment.level} (${assessment.score} điểm)`,
-    value: `> 💡 ${assessment.impact}${breakdown ? `\n\n📋 **Chi tiết:** ${breakdown}` : ''}`,
-    inline: false,
-  });
+  sections.push([
+    `### 🎯 CẢNH BÁO HỆ THỐNG: ${assessment.level} (${assessment.score} điểm)`,
+    `> 💡 ${assessment.impact}`,
+    breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
+  ].filter(Boolean).join('\n\n'));
 
   return new EmbedBuilder()
     .setColor(assessment.color)
     .setTitle('🛰️ GIÁM SÁT NHÂN LOẠI (#global-intel)')
-    .addFields(fields)
+    .setDescription(sections.join(`\n${DIVIDER}\n`))
     .setFooter({ text: 'HUMANITY-WATCH • Global OSINT Monitor' })
     .setTimestamp();
 }
