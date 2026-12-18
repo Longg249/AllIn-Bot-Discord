@@ -265,13 +265,16 @@ async function fetchFIRMS() {
   const key = process.env.FIRMS_MAP_KEY;
   if (!key) return null;
   try {
-    const res = await http.get(`https://firms.modaps.eosdis.nasa.gov/api/area/csv/${key}/VIIRS_SNPP_NRT/world/1`, {
-      responseType: 'text',
-      timeout: 12000,
-    });
-    const lines = String(res.data || '').trim().split(/\r?\n/);
-    const total = Math.max(0, lines.length - 1);
-    return { count24h: total };
+    for (const source of ['VIIRS_NOAA20_NRT', 'MODIS_NRT']) {
+      const res = await http.get(`https://firms.modaps.eosdis.nasa.gov/api/area/csv/${key}/${source}/world/1`, {
+        responseType: 'text',
+        timeout: 12000,
+      });
+      const lines = String(res.data || '').trim().split(/\r?\n/);
+      const total = Math.max(0, lines.length - 1);
+      if (total > 0) return { count24h: total, source };
+    }
+    return { count24h: 0, source: 'VIIRS_NOAA20_NRT' };
   } catch (e) {
     console.error('⚠️ Lỗi lấy NASA FIRMS:', e.message);
     return null;
@@ -447,15 +450,27 @@ async function fetchOpenSky() {
 async function fetchAIWatch() {
   try {
     const [agiRes, riskRes] = await Promise.all([
-      http.get('https://api.manifold.markets/v0/search-markets?term=AGI+by+2030&filter=open&contractType=BINARY&sort=liquidity&limit=5', { timeout: 6000 }),
-      http.get('https://api.manifold.markets/v0/search-markets?term=AI+extinction&filter=open&contractType=BINARY&sort=liquidity&limit=5', { timeout: 6000 }),
+      http.get('https://api.manifold.markets/v0/search-markets?term=AGI&filter=open&contractType=BINARY&sort=liquidity&limit=10', { timeout: 6000 }),
+      http.get('https://api.manifold.markets/v0/search-markets?term=AI+extinction+risk&filter=open&contractType=BINARY&sort=liquidity&limit=10', { timeout: 6000 }),
     ]);
-    const pickBest = (arr, kw) => (Array.isArray(arr) ? arr : []).find(
-      m => typeof m?.probability === 'number' && kw.test(String(m.question || ''))
-    );
+    const pickBest = (arr, kw, exclude) => {
+      const list = Array.isArray(arr) ? arr : [];
+      return list.find(m => {
+        const q = String(m?.question || '');
+        return typeof m?.probability === 'number' && kw.test(q) && (!exclude || !exclude.test(q));
+      }) || list.find(m => typeof m?.probability === 'number' && kw.test(String(m?.question || '')));
+    };
 
-    const agi = pickBest(agiRes.data, /\bAGI\b/i);
-    const risk = pickBest(riskRes.data, /\bAI\b.*(extinction|doom|deaths|catastroph)/i);
+    const agi = pickBest(
+      agiRes.data,
+      /will.*AGI.*(before|by)\s+20\d\d/i,
+      /I am an|personally|API/i
+    ) || pickBest(agiRes.data, /\bAGI\b/i, /I am an|personally/i);
+    const risk = pickBest(
+      riskRes.data,
+      /\bAI\b.*(extinction|doom|existential|catastroph|wipe)/i,
+      /prediction market|reward|LessWrong|Yudkowsky/i
+    );
     const cleanTitle = (q) => String(q || '').replace(/\s+/g, ' ').trim();
     return {
       agi: agi ? { prob: Math.round(agi.probability * 100), q: cleanTitle(agi.question), url: agi.url || null } : null,
@@ -664,7 +679,7 @@ async function fetchGDACS() {
     return {
       redCount: red.length,
       orangeCount: orange.length,
-      topEvents: [...red, ...orange].slice(0, 3),
+      topEvents: [...red, ...orange].slice(0, 5),
       redEvents: red.slice(0, 3),
     };
   } catch (e) {

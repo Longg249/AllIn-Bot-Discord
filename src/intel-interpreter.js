@@ -285,7 +285,7 @@ function buildIntelEmbeds(data, assessment) {
         : null;
       const rwTxt = k.ransomware ? '⚠️ Ransomware' : null;
       const parts = [
-        `[${k.latestId}](https://nvd.nist.gov/vuln/detail/${k.latestId}) (${k.latestDate})`,
+        `[${k.latestId}](https://www.cve.org/CVERecord?id=${k.latestId}) (${k.latestDate})`,
         cvssTxt,
         k.vulnType ? `Loại: **${k.vulnType}**` : null,
         target ? `Ảnh hưởng: **${target}**` : null,
@@ -338,6 +338,10 @@ function buildIntelEmbeds(data, assessment) {
   }
   if (data.gdacs) {
     const gIcon = data.gdacs.redCount > 0 ? '🔴' : data.gdacs.orangeCount > 0 ? '🟠' : '🟢';
+    const totalSevere = data.gdacs.redCount + data.gdacs.orangeCount;
+    const shownNote = totalSevere > data.gdacs.topEvents.length
+      ? ` *(hiển thị ${data.gdacs.topEvents.length}/${totalSevere})*`
+      : '';
     const topTxt = data.gdacs.topEvents.length > 0
       ? `\n> ${data.gdacs.topEvents.map(e => {
         const ctry = e.country && e.country.length > 32 ? e.country.slice(0, 29) + '...' : (e.country || 'N/A');
@@ -345,7 +349,7 @@ function buildIntelEmbeds(data, assessment) {
         return `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${ctry}): ${titleTxt}`;
       }).join('\n> ')}`
       : ' — Không có cảnh báo Cam/Đỏ';
-    geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${topTxt}`);
+    geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${shownNote}${topTxt}`);
   }
   if (data.kp) {
     const kIcon = data.kp.value >= 5 ? '🔴' : data.kp.value >= 4 ? '🟡' : '🟢';
@@ -375,7 +379,7 @@ function buildIntelEmbeds(data, assessment) {
     popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
   }
   const h = data.baselines.hunger;
-  popLines.push(`• **Thiếu đói (FAO 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
+  popLines.push(`• **Thiếu đói (FAO & GHI 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
   const nuc = data.baselines.nuclear;
   if (nuc) {
     popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
