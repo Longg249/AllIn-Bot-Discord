@@ -1,44 +1,43 @@
 # HUMANITY-WATCH
 
-**HUMANITY-WATCH** là hệ thống bot Discord giám sát toàn cầu viết bằng Node.js (`discord.js v14` + `sqlite3`), tổng hợp dữ liệu **Tài chính Việt Nam & Thế giới**, **Kinh tế Vĩ mô**, và **OSINT / Địa chính trị / Địa chất / Không gian**, kèm bộ chấm điểm rủi ro 3 màu và phân tích theo yêu cầu qua Gemini AI.
+**HUMANITY-WATCH** là hệ thống bot Discord giám sát toàn cầu viết bằng Node.js (`discord.js v14` + `sqlite3`), tổng hợp dữ liệu **Tài chính Việt Nam & Thế giới**, **Kinh tế Vĩ mô**, **OSINT / An ninh Chiến lược / Thảm họa / Không gian**, kết hợp bộ chấm điểm rủi ro 3 màu, kênh cảnh báo khẩn cấp `#alerts` và phân tích theo yêu cầu qua Gemini AI.
 
 ---
 
-## Kiến Trúc 3 Kênh Giám Sát
+## Kiến Trúc Kênh Discord
 
-### 1. `#financial` — Tài chính & Thị trường
-- **Tỷ giá ngoại tệ:** USD → VND, EUR, JPY (kèm so sánh biến động từ lần cập nhật trước).
-- **Crypto:** BTC, ETH, SOL (CoinGecko).
-- **Giá vàng TP.HCM:** SJC, PNJ, DOJI, Mi Hồng (đồng/chỉ, từ WebGia kèm biến động).
-- **Giá xăng dầu Petrolimex:** Lấy trực tiếp từ API chính thức của Petrolimex (Vùng 1 & Vùng 2, dự phòng WebGia) kèm biến động.
-- **Chứng khoán Việt Nam:** `VN-Index`, `VN30`, `HNX`, thanh khoản HOSE và Top 3 mã tăng/giảm mạnh trong ngày (CafeF).
-- **Tin tức RSS Embed:** Tổng hợp 6 đầu báo Việt Nam có thumbnail từng tin (`/news`).
+Mỗi kênh dashboard chỉ giữ **1 tin nhắn duy nhất tự cập nhật tại chỗ** (lưu `messageId` trong SQLite, không gây trôi tin); riêng `#alerts` gửi tin nhắn mới và lưu lại toàn bộ lịch sử cảnh báo.
 
-### 2. `#macro-economy` — Kinh tế Vĩ mô (`/macro`)
-- **VIX (Chỉ số Sợ hãi):** Theo dõi trực tiếp qua Yahoo Finance (`^VIX`).
-- **NFP, CPI (YoY), Tỷ lệ thất nghiệp (Mỹ):** Tự động kích hoạt khi cấu hình `FRED_API_KEY`.
-- **Bộ chấm điểm rủi ro (`src/intel-interpreter.js`):** Quy đổi về 3 mức **🟢 BÌNH THƯỜNG** (`0–2`), **🟡 CẢNH GIÁC** (`3–5`), **🔴 BÁO ĐỘNG ĐỎ** (`>= 6`).
+| Kênh | Chức năng chính |
+| :--- | :--- |
+| **`#financial`** | Tỷ giá (`VND`, `EUR`, `JPY`, `DXY`), Crypto (`BTC`, `ETH`, `SOL` + `Fear & Greed Index`), Giá vàng TP.HCM (`SJC`, `PNJ`, `DOJI`, `Mi Hồng`), Xăng dầu Petrolimex + Dầu thô thế giới (`WTI`, `Brent`), Chứng khoán VN (`VN-Index`, `VN30`, `HNX`, Top tăng/giảm). Hỗ trợ so sánh biến động từ lần cập nhật trước. |
+| **`#macro-economy`** | `VIX` (Chỉ số Sợ hãi), `NFP`, `CPI (YoY)`, Tỷ lệ thất nghiệp, Lãi suất Fed (`FEDFUNDS`), Lợi suất trái phiếu Mỹ 10 năm (`DGS10`), điểm rủi ro tổng hợp (`🟢`/`🟡`/`🔴`) kèm 2 nút tương tác. |
+| **`#global-intel`** | **Nhân khẩu & Lương thực:** Đồng hồ dân số 2026 (JS), FAO/GHI 2026.<br>**An ninh Chiến lược & AI:** `E-4B Nightwatch`, Không quân toàn cầu (`adsb.lol /v2/mil` — E-6B, RC-135, RQ-4, tiếp dầu), Tàu sân bay Mỹ (`CSG` từ GoNavy), Nhiễu sóng `GPSJam`, `OpenSky Network` (máy bay hoạt động, mất tín hiệu ADS-B `>=3p`, `Squawk 7500/7600/7700`), `CISA KEV` (zero-day 7 ngày), Phóng tên lửa sắp tới (`Launch Library 2`), `Doomsday Clock`, `AI / AGI Watch` (Manifold Markets + FLI 2026).<br>**Địa chất & Không gian:** Động đất `USGS >= 6.0M` (24h/7d, độ sâu, sóng thần), Thảm họa `UN GDACS` (Cam/Đỏ), Bão từ `NOAA Kp-index`, Trạm `ISS`, `Cloudflare Radar Outages`, Điểm nóng nhiệt `NASA FIRMS`. |
+| **`#alerts`** | Kênh cảnh báo biến cố khẩn cấp (chống trùng qua SQLite, giữ nguyên tin cũ): Điểm rủi ro `>= 6 🔴`, `VIX > 25`, `E-4B >= 2/4`, Động đất `>= 6.0M`, `Kp >= 5`, `Cloudflare Outages > 0`, Thảm họa `UN GDACS` cấp Đỏ, Sốc `BTC`/`WTI >= ±3%`, và theo dõi chuyển trạng thái máy bay `Squawk 7500/7600/7700` (đổi pha bay, hạ cánh, tắt mã, mất dấu radar). |
+| **`#daily-news`** | Tin tức RSS Embed có ảnh thumbnail từng bài từ 6 đầu báo Việt Nam (**Tuổi Trẻ**, **Thanh Niên**, **Dân Trí**, **VietNamNet**, **GenK**, **CafeF**), tự lọc trùng bài. |
+| **`#chat-chit` & `#bot-status`** | Thực thi slash commands tra cứu, AI, nhắc nhở và theo dõi trạng thái uptime / GitHub push. |
 
-### 3. `#global-intel` — Giám sát Nhân loại (`/intel`)
-- **Dân số thế giới:** Đồng hồ nội suy theo thời gian thực (0 request).
-- **An ninh lương thực & Doomsday Clock & AI Watch:** Baseline 2026 (FAO/GHI, BAS 85 giây, FLI AI Safety).
-- **E-4B Nightwatch ("Doomsday Plane"):** Theo dõi 4 mã hex cố định qua `api.adsb.lol`.
-- **Động đất USGS >= 6.0M (24h):** GeoJSON trực tiếp từ USGS.
-- **Bão từ NOAA (Kp-index):** Cảnh báo khi `Kp >= 5`.
-- **Tọa độ Trạm Vũ trụ Quốc tế (ISS):** `wheretheiss.at`.
-- **Cloudflare Radar Outages:** Tự động kích hoạt khi có `CLOUDFLARE_RADAR_TOKEN`.
-- **2 nút tương tác:** `📖 Từ điển nhanh` (ephemeral) và `🤖 AI Tóm tắt tác động` (gọi Gemini on-demand khi bấm).
+---
+
+## Hệ Thống Chấm Điểm Rủi Ro & Nút Tương Tác
+- **Bộ chấm điểm (`src/intel-interpreter.js`):**
+  - `0–2 điểm`: **🟢 BÌNH THƯỜNG**
+  - `3–5 điểm`: **🟡 CẢNH GIÁC**
+  - `>= 6 điểm`: **🔴 BÁO ĐỘNG ĐỎ**
+- **2 nút bấm tương tác dưới Embed (`#macro-economy` & `#global-intel`):**
+  - **`📖 Từ điển nhanh`:** Trả lời ẩn (`ephemeral`) giải thích nhanh các chỉ số vĩ mô & OSINT.
+  - **`🤖 AI Tóm tắt tác động`:** Đọc snapshot mới nhất trong `data-store.js` và gọi Gemini AI (`gemini-3.5-flash-lite`, dự phòng `3.7-flash` → `3.8-flash`) tóm tắt tác động trong 3–4 gạch đầu dòng (chỉ tốn token khi có người bấm).
 
 ---
 
 ## Danh Sách Lệnh Slash (16 lệnh)
 - **Giám sát:** `/macro`, `/intel`, `/webhook-status`, `/help`
 - **Thị trường & Tin tức:** `/news [now/on/off]`, `/crypto`, `/gold`, `/xang`, `/tygia`, `/vnindex`
-- **AI & Tiện ích:** `/ask`, `/saeed`, `/remind`, `/wiki`, `/define`, `/search`
+- **AI & Tiện ích:** `/ask <câu hỏi>`, `/saeed <nội dung>`, `/remind <time> <message>`, `/wiki <từ khóa>`, `/define <từ>`, `/search <từ khóa>`
 
 ---
 
-## Cài Đặt & Chạy
+## Cài Đặt & Cấu Hình
 
 ```bash
 git clone https://github.com/Longg249/HUMANITY-WATCH.git
@@ -48,7 +47,45 @@ cp .env.example .env
 npm start
 ```
 
-### Biến môi trường chính (`.env`)
+### Biến môi trường (`.env`)
 - **Bắt buộc:** `DISCORD_TOKEN`, `CLIENT_ID`
-- **Kênh tùy chọn:** `FINANCE_CHANNEL`, `MACRO_CHANNEL`, `INTEL_CHANNEL`, `GITHUB_CHANNEL`
-- **Mở rộng (tùy chọn):** `GEMINI_API_KEY`, `FRED_API_KEY`, `CLOUDFLARE_RADAR_TOKEN`, `WEBHOOK_SECRET`, `SMEE_URL`, `BOT_TIMEZONE` (mặc định `Asia/Ho_Chi_Minh`), `SKIP_AUTO_UPDATE=1`
+- **Kênh Discord (tùy chọn ghi đè mặc định trong `src/config.js`):** `FINANCE_CHANNEL`, `MACRO_CHANNEL`, `INTEL_CHANNEL`, `ALERTS_CHANNEL`, `GITHUB_CHANNEL`
+- **API Key mở rộng (tùy chọn — tự kích hoạt tính năng tương ứng khi có key):**
+  - `GEMINI_API_KEY` (Nút tóm tắt AI, `/ask`, `/saeed`; tùy chọn `GEMINI_MODEL`)
+  - `FRED_API_KEY` (NFP, CPI, Thất nghiệp, Lãi suất Fed, US 10Y)
+  - `CLOUDFLARE_RADAR_TOKEN` (Sự cố sập mạng / cắt cáp quang)
+  - `FIRMS_MAP_KEY` (Điểm nóng nhiệt NASA FIRMS 24h)
+  - `OPENSKY_CLIENT_ID` & `OPENSKY_CLIENT_SECRET` (OpenSky OAuth2: chuyến bay toàn cầu, mất tín hiệu ADS-B, Squawk khẩn cấp)
+- **Hệ thống & Deploy:** `WEBHOOK_PORT` (mặc định `3000`), `WEBHOOK_SECRET`, `SMEE_URL` (để trống/comment để tự bật Polling GitHub mỗi 15 phút), `GITHUB_TOKEN`, `GITHUB_REPO`, `BOT_TIMEZONE` (mặc định `Asia/Ho_Chi_Minh`), `SKIP_AUTO_UPDATE=1` (khi dev local).
+
+---
+
+## Cấu Trúc Dự Án
+```text
+HUMANITY-WATCH/
+├── index.js                   # Điểm khởi chạy chính (Discord client, cron, polling/Smee, graceful shutdown)
+├── deploy-commands.js         # Đăng ký 16 slash commands
+├── webhook-pusher.js          # Thu thập Tài chính, Tin tức RSS, Dầu thô, FNG và đẩy webhook
+├── health-check.js            # Kiểm tra sức khỏe /health
+├── ecosystem.config.js        # Cấu hình PM2
+├── prompts/saeed-system.txt   # System prompt cho /saeed
+└── src/
+    ├── config.js              # Cấu hình kênh, múi giờ GMT+7, formatDate/formatDateTime
+    ├── database.js            # SQLite (WAL mode: news_subscriptions, reminders, finance_snapshots)
+    ├── data-store.js          # Cache trạng thái thị trường, macro, intel
+    ├── intel-sources.js       # Thu thập dữ liệu Tier 1, Tier 2, Tier 3 & theo dõi chuyến bay khẩn cấp
+    ├── intel-interpreter.js   # Chấm điểm rủi ro 3 màu, Embed builder, từ điển & bộ lọc #alerts
+    ├── slash.js               # Xử lý slash commands & nút bấm tương tác
+    ├── webhook-server.js      # HTTP server (/health, /webhook/*), sửa tin tại chỗ & gửi #alerts
+    ├── ai.js                  # Gemini AI (model fallback + LRU history)
+    ├── lookup.js              # Tra cứu Wikipedia, DictionaryAPI, DuckDuckGo
+    ├── reminders.js           # Phân tích thời gian & gửi nhắc nhở
+    ├── github-config.js       # Tự cấu hình GitHub Webhook
+    ├── github-notifier.js     # Thông báo GitHub push + diff
+    ├── polling-update.js      # Tự kiểm tra & cập nhật GitHub mỗi 15 phút (bất đồng bộ)
+    ├── logger.js              # Ghi log ra logs/bot-updates.log
+    └── restart.js             # Cleanup & graceful shutdown
+```
+
+---
+*Phát triển và duy trì bởi **Longg249**.*
