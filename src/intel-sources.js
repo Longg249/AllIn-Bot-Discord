@@ -475,6 +475,33 @@ async function fetchMilAir() {
   }
 }
 
+function extractCvss(cveData) {
+  const containers = [cveData?.containers?.cna, ...(cveData?.containers?.adp || [])].filter(Boolean);
+  for (const c of containers) {
+    for (const m of (c.metrics || [])) {
+      const v = m.cvssV4_0 || m.cvssV3_1 || m.cvssV3_0 || m.cvssV2_0;
+      if (v && typeof v.baseScore === 'number') {
+        return {
+          score: v.baseScore,
+          severity: String(v.baseSeverity || '').toUpperCase(),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function summarizePatchStatus(requiredAction, dueDate) {
+  const act = String(requiredAction || '').toLowerCase();
+  let status = 'Xem khuyến cáo từ hãng';
+  if (/apply\s+(?:the\s+)?(?:updates|mitigations|patches)/i.test(act) || /vendor instructions/i.test(act)) {
+    status = 'Đã có bản vá / hướng dẫn khắc phục';
+  } else if (/discontinue/i.test(act)) {
+    status = 'Chưa có bản vá — khuyến cáo ngừng dùng';
+  }
+  return dueDate ? `${status} (hạn \`${dueDate}\`)` : status;
+}
+
 async function fetchCISAKEV() {
   try {
     const res = await http.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', { timeout: 8000 });
@@ -482,11 +509,25 @@ async function fetchCISAKEV() {
     const cutoff = Date.now() - 7 * 86400000;
     const recent = list.filter(v => v.dateAdded && new Date(v.dateAdded).getTime() >= cutoff);
     const latest = list[0];
+
+    let cvss = null;
+    if (latest?.cveID) {
+      try {
+        const cveRes = await http.get(`https://cveawg.mitre.org/api/cve/${encodeURIComponent(latest.cveID)}`, { timeout: 4500 });
+        cvss = extractCvss(cveRes.data);
+      } catch (_) {}
+    }
+
     return {
       total: list.length,
       recent7d: recent.length,
       latestId: latest?.cveID || null,
       latestDate: latest?.dateAdded || null,
+      vendor: latest?.vendorProject || null,
+      product: latest?.product || null,
+      cvss,
+      patchStatus: latest ? summarizePatchStatus(latest.requiredAction, latest.dueDate) : null,
+      ransomware: latest?.knownRansomwareCampaignUse === 'Known',
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy CISA KEV:', e.message);

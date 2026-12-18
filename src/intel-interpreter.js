@@ -239,8 +239,24 @@ function buildIntelEmbed(data, assessment) {
     }
   }
   if (data.cisaKev) {
-    const latestTxt = data.cisaKev.latestId ? ` · Mới nhất \`${data.cisaKev.latestId}\` (${data.cisaKev.latestDate})` : '';
-    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${data.cisaKev.recent7d}\` zero-day khai thác thực tế (7 ngày)${latestTxt}`);
+    const k = data.cisaKev;
+    let detailLine = '';
+    if (k.latestId) {
+      const target = [k.vendor, k.product].filter(Boolean).join(' — ');
+      const cvssTxt = k.cvss
+        ? `CVSS \`${k.cvss.score}\`${k.cvss.severity ? ` (${k.cvss.severity})` : ''}`
+        : null;
+      const rwTxt = k.ransomware ? '⚠️ Ransomware' : null;
+      const parts = [
+        `\`${k.latestId}\` (${k.latestDate})`,
+        cvssTxt,
+        target ? `Ảnh hưởng: **${target}**` : null,
+        k.patchStatus ? `Vá: ${k.patchStatus}` : null,
+        rwTxt,
+      ].filter(Boolean);
+      detailLine = `\n> ${parts.join(' · ')}`;
+    }
+    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${k.recent7d}\` zero-day khai thác thực tế (7 ngày)${detailLine}`);
   }
   if (data.launches) {
     strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
