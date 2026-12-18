@@ -247,17 +247,23 @@ async function handleStockWebhook(data) {
 }
 
 async function handleMacroWebhook(client, data) {
-  const { content, raw, channel } = data;
-  if (!content) throw new Error('Need content');
-  dataStore.setMacro(content, raw || null);
+  const { content, embeds, raw, channel } = data;
+  if (!content && !embeds?.length) throw new Error('Need content or embeds');
+  dataStore.setMacro(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.MACRO_PUSH;
-  await upsertChannelMessage(client, target, 'macro', { content, components: getActionButtons() });
+  const payload = embeds?.length
+    ? { content: '', embeds, components: getActionButtons() }
+    : { content, components: getActionButtons() };
+  await upsertChannelMessage(client, target, 'macro', payload);
 }
 
 async function handleIntelWebhook(client, data) {
-  const { content, raw, channel } = data;
-  if (!content) throw new Error('Need content');
-  dataStore.setIntel(content, raw || null);
+  const { content, embeds, raw, channel } = data;
+  if (!content && !embeds?.length) throw new Error('Need content or embeds');
+  dataStore.setIntel(content || '', raw || null, embeds || null);
   const target = channel || CHANNELS.INTEL_PUSH;
-  await upsertChannelMessage(client, target, 'intel', { content, components: getActionButtons() });
+  const payload = embeds?.length
+    ? { content: '', embeds, components: getActionButtons() }
+    : { content, components: getActionButtons() };
+  await upsertChannelMessage(client, target, 'intel', payload);
 }

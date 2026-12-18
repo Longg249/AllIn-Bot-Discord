@@ -568,6 +568,7 @@ async function pushAll() {
     tasks.push(push('/webhook/macro', {
       channel: CHANNELS.MACRO_PUSH,
       content: macroIntel.macroText,
+      embeds: macroIntel.macroEmbeds.map(e => e.toJSON()),
       raw: macroIntel.raw,
     }));
   }
@@ -575,6 +576,7 @@ async function pushAll() {
     tasks.push(push('/webhook/intel', {
       channel: CHANNELS.INTEL_PUSH,
       content: macroIntel.intelText,
+      embeds: macroIntel.intelEmbeds.map(e => e.toJSON()),
       raw: macroIntel.raw,
     }));
   }

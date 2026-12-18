@@ -132,15 +132,19 @@ async function handleMacroOrIntel(interaction, type) {
   let cached = isMacro ? dataStore.getMacro() : dataStore.getIntel();
   const isStale = !cached.updatedAt || (Date.now() - cached.updatedAt.getTime() > 15 * 60 * 1000);
 
-  if (!cached.content || isStale) {
+  if (!cached.content && !cached.embeds?.length || isStale) {
     const res = await collectMacroAndIntel();
-    dataStore.setMacro(res.macroText, res.raw);
-    dataStore.setIntel(res.intelText, res.raw);
+    dataStore.setMacro(res.macroText, res.raw, res.macroEmbeds);
+    dataStore.setIntel(res.intelText, res.raw, res.intelEmbeds);
     cached = isMacro ? dataStore.getMacro() : dataStore.getIntel();
   }
 
-  const body = truncate(`${cached.content}\n⏰ *Cập nhật: ${formatDateTime(cached.updatedAt)}*`, 1900);
-  await interaction.editReply({ content: body, components: getActionButtons() });
+  if (cached.embeds?.length) {
+    await interaction.editReply({ content: '', embeds: cached.embeds, components: getActionButtons() });
+  } else {
+    const body = truncate(`${cached.content}\n⏰ *Cập nhật: ${formatDateTime(cached.updatedAt)}*`, 1900);
+    await interaction.editReply({ content: body, components: getActionButtons() });
+  }
 }
 
 async function handleIntelButton(interaction) {
