@@ -5,7 +5,7 @@ const githubNotifier = require('./github-notifier');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
-const { getActionButtons, buildAlertEmbed } = require('./intel-interpreter');
+const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed } = require('./intel-interpreter');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -295,4 +295,10 @@ async function handleIntelWebhook(client, data) {
     await upsertChannelMessage(client, target, 'intel', payload);
   }
   await dispatchNewAlerts(client, alerts).catch(e => console.error('Alert dispatch error:', e.message));
+  await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'bot_status_apis', {
+    content: '',
+    embeds: [buildApiStatusEmbed(dataStore, raw)],
+  }).catch(e => console.error('Bot status update error:', e.message));
 }
+
+module.exports.upsertChannelMessage = upsertChannelMessage;

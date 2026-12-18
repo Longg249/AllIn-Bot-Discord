@@ -70,6 +70,8 @@ const reminders = require('./src/reminders');
 const { autoConfigWebhook } = require('./src/github-config');
 const { CHANNELS, formatDateTime } = require('./src/config');
 const { printStartupDashboard } = require('./src/console-dashboard');
+const { buildApiStatusEmbed } = require('./src/intel-interpreter');
+const { upsertChannelMessage } = require('./src/webhook-server');
 const { pushAll } = require('./webhook-pusher');
 const { commands, deployCommands } = require('./deploy-commands');
 
@@ -163,37 +165,18 @@ client.once(Events.ClientReady, async c => {
         }
       }, 600000);
 
-      let webhookStatusMsg = null;
-      addTimer(async () => {
+      const refreshBotStatus = async () => {
         try {
-          const sources = [
-            { label: 'Tin tức', getter: 'getNews' },
-            { label: 'Crypto', getter: 'getCrypto' },
-            { label: 'Xăng dầu', getter: 'getFuel' },
-            { label: 'Tỷ giá', getter: 'getExchange' },
-            { label: 'Vàng', getter: 'getGold' },
-            { label: 'VN-Index', getter: 'getStock' },
-            { label: 'Vĩ mô', getter: 'getMacro' },
-            { label: 'Global Intel', getter: 'getIntel' },
-          ];
-          let msg = 'TRẠNG THÁI HỆ THỐNG\n';
-          for (const s of sources) {
-            const data = dataStore[s.getter]();
-            const icon = data.updatedAt ? ':white_check_mark:' : ':x:';
-            const time = data.updatedAt
-              ? `<t:${Math.floor(data.updatedAt.getTime() / 1000)}:R>`
-              : 'Chưa từng cập nhật';
-            msg += `\n${icon} ${s.label}: ${time}`;
-          }
-          if (!webhookStatusMsg) {
-            webhookStatusMsg = await announceChannel.send(msg);
-          } else {
-            await webhookStatusMsg.edit(msg);
-          }
+          await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'bot_status_apis', {
+            content: '',
+            embeds: [buildApiStatusEmbed(dataStore)],
+          });
         } catch (e) {
           console.error('Webhook status update failed:', e.message);
         }
-      }, 1800000);
+      };
+      addTimeout(refreshBotStatus, 15000);
+      addTimer(refreshBotStatus, 1800000);
     }
   } catch (e) {
     console.error('Failed to announce bot online:', e.message);

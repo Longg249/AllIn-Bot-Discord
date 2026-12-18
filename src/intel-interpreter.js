@@ -545,6 +545,79 @@ function buildAlertEmbed(alerts) {
     .setTimestamp();
 }
 
+function buildApiStatusEmbed(dataStore, rawOverride = null) {
+  const raw = rawOverride || dataStore.getIntel()?.raw || dataStore.getMacro()?.raw || null;
+
+  const keyChecks = [
+    ['Gemini', Boolean(process.env.GEMINI_API_KEY)],
+    ['FRED', Boolean(process.env.FRED_API_KEY)],
+    ['Radar', Boolean(process.env.CLOUDFLARE_RADAR_TOKEN)],
+    ['FIRMS', Boolean(process.env.FIRMS_MAP_KEY)],
+    ['OpenSky', Boolean(process.env.OPENSKY_CLIENT_ID && process.env.OPENSKY_CLIENT_SECRET)],
+  ];
+  const keyLine = keyChecks.map(([name, ok]) => `${ok ? '🟢' : '⚪'} \`${name}\``).join(' · ');
+
+  const buckets = [
+    { label: 'Tin tức', getter: 'getNews' },
+    { label: 'Crypto', getter: 'getCrypto' },
+    { label: 'Tỷ giá', getter: 'getExchange' },
+    { label: 'Vàng', getter: 'getGold' },
+    { label: 'Xăng dầu', getter: 'getFuel' },
+    { label: 'VN-Index', getter: 'getStock' },
+    { label: 'Vĩ mô', getter: 'getMacro' },
+    { label: 'Global Intel', getter: 'getIntel' },
+  ];
+  const bucketLines = buckets.map(b => {
+    const d = dataStore[b.getter]();
+    const icon = d?.updatedAt ? '🟢' : '⚪';
+    const ts = d?.updatedAt ? `<t:${Math.floor(d.updatedAt.getTime() / 1000)}:R>` : 'Chưa cập nhật';
+    return `${icon} **${b.label}:** ${ts}`;
+  });
+
+  const apiChecks = [
+    ['VIX', () => Boolean(raw?.vix)],
+    ['FRED', () => (process.env.FRED_API_KEY ? Boolean(raw?.fred) : null)],
+    ['E-4B', () => Boolean(raw?.e4b)],
+    ['MilAir', () => Boolean(raw?.milAir)],
+    ['CSG', () => Boolean(raw?.csg)],
+    ['GPSJam', () => Boolean(raw?.gpsjam)],
+    ['OpenSky', () => (process.env.OPENSKY_CLIENT_ID ? Boolean(raw?.opensky) : null)],
+    ['CISA KEV', () => Boolean(raw?.cisaKev)],
+    ['Launch2', () => Boolean(raw?.launches)],
+    ['MissileRSS', () => Boolean(raw?.missileWatch)],
+    ['AI Watch', () => Boolean(raw?.aiWatch)],
+    ['USGS', () => Boolean(raw?.usgs)],
+    ['UN GDACS', () => Boolean(raw?.gdacs)],
+    ['NOAA Kp', () => Boolean(raw?.kp)],
+    ['ISS', () => Boolean(raw?.iss)],
+    ['Radar', () => (process.env.CLOUDFLARE_RADAR_TOKEN ? Boolean(raw?.outages) : null)],
+    ['FIRMS', () => (process.env.FIRMS_MAP_KEY ? Boolean(raw?.firms) : null)],
+  ];
+
+  const apiLine = raw
+    ? apiChecks.map(([name, fn]) => {
+      const state = fn();
+      const icon = state === null ? '⚪' : state ? '🟢' : '🔴';
+      return `${icon} ${name}`;
+    }).join(' · ')
+    : '*Đang chờ chu kỳ thu thập OSINT đầu tiên...*';
+
+  const okCount = raw ? apiChecks.filter(([, fn]) => fn() === true).length : 0;
+  const errCount = raw ? apiChecks.filter(([, fn]) => fn() === false).length : 0;
+  const color = errCount > 3 ? 0xf1c40f : 0x2ecc71;
+
+  return new EmbedBuilder()
+    .setColor(color)
+    .setTitle('📡 TRẠNG THÁI API & HỆ THỐNG (#bot-status)')
+    .setDescription([
+      `🔑 **API Keys:** ${keyLine}`,
+      `📦 **Kênh Dữ Liệu:**\n${bucketLines.join(' · ')}`,
+      `🛰️ **API OSINT & Vĩ Mô** ${raw ? `(\`🟢 ${okCount}\` · \`🔴 ${errCount}\`)` : ''}:\n${apiLine}`,
+    ].join('\n\n'))
+    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+    .setTimestamp();
+}
+
 module.exports = {
   GLOSSARY_TEXT,
   scoreIndicators,
@@ -554,6 +627,7 @@ module.exports = {
   buildIntelEmbeds,
   detectCriticalAlerts,
   buildAlertEmbed,
+  buildApiStatusEmbed,
   formatMacroMessage,
   formatIntelMessage,
 };
