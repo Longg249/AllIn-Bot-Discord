@@ -163,7 +163,9 @@ async function handleIntelButton(interaction) {
     const prompt =
       `Hãy tóm tắt ngắn gọn trong 3-4 gạch đầu dòng bằng tiếng Việt tác động trực tiếp đến USD, Vàng, Crypto và đời sống dựa trên dữ liệu mới nhất sau:\n` +
       JSON.stringify(snap).slice(0, 3500);
-    const response = await ai.askAI(interaction.user.id, prompt);
+    const response = await ai.askAI(interaction.user.id, prompt, {
+      systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
+    });
     await interaction.editReply(truncate(response, 1900));
   }
 }
@@ -236,7 +238,9 @@ async function replyWithTruncation(interaction, text, maxLen = 1900) {
 async function handleAsk(interaction) {
   await interaction.deferReply();
   const question = interaction.options.getString('question');
-  const response = await ai.askAI(interaction.user.id, question);
+  const response = await ai.askAI(interaction.user.id, question, {
+    systemInstruction: 'Bạn là trợ lý AI của HUMANITY-WATCH trên Discord. Trả lời tiếng Việt rõ ràng, chính xác và ngắn gọn.',
+  });
   await replyWithTruncation(interaction, response);
 }
 

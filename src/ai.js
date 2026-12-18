@@ -10,13 +10,21 @@ try {
   console.error('[AI] Failed to load system prompt:', err.message);
 }
 
-let genAI, model;
-const getModel = () => {
+const GEMINI_MODELS = [
+  process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+  'gemini-3.7-flash',
+  'gemini-3.8-flash',
+];
+
+let genAI;
+const getModel = (modelName, systemInstruction) => {
   if (!genAI) {
     genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
   }
-  return model;
+  return genAI.getGenerativeModel({
+    model: modelName,
+    ...(systemInstruction ? { systemInstruction } : {}),
+  });
 };
 
 const chatHistory = new Map();
@@ -24,7 +32,7 @@ const MAX_HISTORY = 10;
 const MAX_USERS = 1000;
 
 module.exports = {
-  askAI: async (userId, prompt) => {
+  askAI: async (userId, prompt, opts = {}) => {
     const lower = prompt.toLowerCase();
     if (!process.env.GEMINI_API_KEY &&
         ((lower.includes('gti') || lower.includes('g.t.i') || lower.includes('global threat')) &&
@@ -51,26 +59,31 @@ module.exports = {
       chatHistory.set(userId, history);
     }
 
-    const chat = getModel().startChat({
-      history: history.length > 0 ? history : [],
-      systemInstruction: SYSTEM_PROMPT,
-    });
+    const instruction = opts.systemInstruction !== undefined ? opts.systemInstruction : SYSTEM_PROMPT;
+    const modelsToTry = [...new Set(GEMINI_MODELS)];
+    let lastErr;
 
-    try {
-      const result = await chat.sendMessage(prompt);
-      const response = result.response.text();
+    for (const modelName of modelsToTry) {
+      try {
+        const chat = getModel(modelName, instruction).startChat({
+          history: history.length > 0 ? history : [],
+        });
+        const result = await chat.sendMessage(prompt);
+        const response = result.response.text();
 
-      history.push({ role: 'user', parts: [{ text: prompt }] });
-      history.push({ role: 'model', parts: [{ text: response }] });
-      if (history.length > MAX_HISTORY * 2) {
-        chatHistory.set(userId, history.slice(-MAX_HISTORY * 2));
+        history.push({ role: 'user', parts: [{ text: prompt }] });
+        history.push({ role: 'model', parts: [{ text: response }] });
+        if (history.length > MAX_HISTORY * 2) {
+          chatHistory.set(userId, history.slice(-MAX_HISTORY * 2));
+        }
+
+        return response;
+      } catch (err) {
+        lastErr = err;
+        console.error(`Gemini (${modelName}) error:`, err.message);
       }
-
-      return response;
-    } catch (err) {
-      console.error('Gemini error:', err);
-      return `Loi AI: ${err.message}`;
     }
+    return `Loi AI: ${lastErr?.message || 'Unknown error'}`;
   },
 
   clearHistory: (userId) => {
