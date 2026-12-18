@@ -5,7 +5,7 @@ const githubNotifier = require('./github-notifier');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
-const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed } = require('./intel-interpreter');
+const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -299,6 +299,12 @@ async function handleIntelWebhook(client, data) {
     content: '',
     embeds: [buildApiStatusEmbed(dataStore, raw)],
   }).catch(e => console.error('Bot status update error:', e.message));
+  if (raw?.osintFeed && CHANNELS.OSINT_FEED) {
+    await upsertChannelMessage(client, CHANNELS.OSINT_FEED, 'osint_feed', {
+      content: '',
+      embeds: [buildSocialOsintEmbed(raw.osintFeed)],
+    }).catch(e => console.error('OSINT feed update error:', e.message));
+  }
 }
 
 module.exports.upsertChannelMessage = upsertChannelMessage;

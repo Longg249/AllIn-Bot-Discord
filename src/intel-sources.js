@@ -688,8 +688,74 @@ async function fetchGDACS() {
   }
 }
 
+async function fetchSocialOSINT() {
+  const handles = (process.env.OSINT_BSKY_HANDLES || 'reuters.com,apnews.com,bloomberg.com,financialtimes.com')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const rssUrls = (process.env.OSINT_RSS_FEEDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const items = [];
+  const tasks = [
+    ...handles.map(async handle => {
+      try {
+        const res = await http.get(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(handle)}&limit=3`, { timeout: 6000 });
+        const feed = Array.isArray(res.data?.feed) ? res.data.feed : [];
+        for (const entry of feed) {
+          if (entry.reason) continue; // skip reposts
+          const post = entry.post;
+          const text = String(post?.record?.text || '').replace(/\s+/g, ' ').trim();
+          const createdAt = post?.record?.createdAt ? new Date(post.record.createdAt).getTime() : 0;
+          const rkey = String(post?.uri || '').split('/').pop();
+          if (!text || !createdAt) continue;
+          items.push({
+            source: `@${handle}`,
+            text: text.length > 150 ? text.slice(0, 147) + '...' : text,
+            url: rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : null,
+            ts: createdAt,
+          });
+        }
+      } catch (_) {}
+    }),
+    ...rssUrls.map(async url => {
+      try {
+        const res = await http.get(url, { timeout: 7000, responseType: 'text' });
+        const feed = await rssParser.parseString(res.data);
+        const feedTitle = String(feed.title || 'X/RSS').replace(/\s+/g, ' ').trim().slice(0, 24);
+        for (const entry of (feed.items || []).slice(0, 4)) {
+          const text = String(entry.title || entry.contentSnippet || '').replace(/\s+/g, ' ').trim();
+          const ts = entry.isoDate ? new Date(entry.isoDate).getTime() : (entry.pubDate ? new Date(entry.pubDate).getTime() : Date.now());
+          if (!text) continue;
+          items.push({
+            source: feedTitle,
+            text: text.length > 150 ? text.slice(0, 147) + '...' : text,
+            url: entry.link || null,
+            ts: isNaN(ts) ? Date.now() : ts,
+          });
+        }
+      } catch (_) {}
+    }),
+  ];
+
+  await Promise.allSettled(tasks);
+  items.sort((a, b) => b.ts - a.ts);
+  const seen = new Set();
+  const deduped = [];
+  for (const it of items) {
+    const key = it.text.slice(0, 55).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(it);
+    if (deduped.length >= 8) break;
+  }
+  return deduped.length > 0 ? { items: deduped, sourcesCount: handles.length + rssUrls.length } : null;
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -707,6 +773,7 @@ async function collectMacroAndIntel() {
     fetchCloudflareOutages(),
     fetchFIRMS(),
     fetchOpenSky(),
+    fetchSocialOSINT(),
   ]);
 
   const raw = {
@@ -729,6 +796,7 @@ async function collectMacroAndIntel() {
     outages,
     firms,
     opensky,
+    osintFeed,
   };
 
   const assessment = scoreIndicators(raw);
@@ -762,5 +830,6 @@ module.exports = {
   fetchFIRMS,
   fetchOpenSky,
   fetchAIWatch,
+  fetchSocialOSINT,
   collectMacroAndIntel,
 };

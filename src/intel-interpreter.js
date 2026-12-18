@@ -596,6 +596,7 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     ['ISS', () => Boolean(raw?.iss)],
     ['Radar', () => (process.env.CLOUDFLARE_RADAR_TOKEN ? Boolean(raw?.outages) : null)],
     ['FIRMS', () => (process.env.FIRMS_MAP_KEY ? Boolean(raw?.firms) : null)],
+    ['SocialOSINT', () => Boolean(raw?.osintFeed)],
   ];
 
   const apiLine = raw
@@ -622,6 +623,27 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     .setTimestamp();
 }
 
+function buildSocialOsintEmbed(osintFeed) {
+  const items = osintFeed?.items || [];
+  const lines = items.length > 0
+    ? items.map(it => {
+      const timeTag = it.ts ? `<t:${Math.floor(it.ts / 1000)}:R>` : '';
+      const linkTxt = it.url ? ` ([Xem](${it.url}))` : '';
+      return `• **${it.source}** ${timeTag}\n> ${it.text}${linkTxt}`;
+    })
+    : ['*Chưa có tin mới từ Bluesky / X RSS*'];
+
+  let desc = lines.join('\n\n');
+  if (desc.length > 4096) desc = desc.slice(0, 4090) + '\n...';
+
+  return new EmbedBuilder()
+    .setColor(0x1da1f2)
+    .setTitle('📰 TIN NÓNG X / BLUESKY OSINT')
+    .setDescription(desc)
+    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+    .setTimestamp();
+}
+
 module.exports = {
   GLOSSARY_TEXT,
   scoreIndicators,
@@ -632,6 +654,7 @@ module.exports = {
   detectCriticalAlerts,
   buildAlertEmbed,
   buildApiStatusEmbed,
+  buildSocialOsintEmbed,
   formatMacroMessage,
   formatIntelMessage,
 };
