@@ -70,7 +70,7 @@ async function callTelegram(token, method, payload) {
   return res.data?.result;
 }
 
-async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope = null) {
+async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope = null, withButtons = true) {
   const group = slotGroup || slotKey.split(':')[0];
   const { token, chatId, threadId } = getTelegramConfig(group);
   if (!token || !chatId) return null;
@@ -78,18 +78,18 @@ async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope =
   const snapKey = `tg:${slotKey}:${chatId}:${threadId || 0}`;
   const saved = await getFinanceSnapshot(snapKey).catch(() => null);
   const scope = aiScope || group;
-  const replyMarkup = {
+  const replyMarkup = withButtons ? {
     inline_keyboard: [[
       { text: '📖 Từ điển nhanh', callback_data: 'tg_glossary' },
       { text: '🤖 AI Tóm tắt tác động', callback_data: `tg_ai:${scope}` },
     ]],
-  };
+  } : undefined;
   const body = {
     chat_id: chatId,
     text: htmlText,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
-    reply_markup: replyMarkup,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   };
   if (threadId) body.message_thread_id = threadId;
 
@@ -101,11 +101,12 @@ async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope =
         text: htmlText,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
-        reply_markup: replyMarkup,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       });
     } catch (e) {
       const desc = String(e.response?.data?.description || e.message || '');
       if (desc.includes('message is not modified')) return null;
+      console.error(`[Telegram] editMessageText fallback (${slotKey}):`, desc);
     }
   }
 
@@ -174,15 +175,16 @@ function startTelegramCallbackListener(dataStore) {
   let stopped = false;
   let offset = 0;
 
-  const sendReply = async (chatId, threadId, htmlText, plainFallback) => {
-    const base = { chat_id: chatId, disable_web_page_preview: true };
-    if (threadId) base.message_thread_id = threadId;
+  const sendReply = async (chatId, threadId, slotKey, htmlText, plainFallback) => {
     try {
-      await callTelegram(token, 'sendMessage', { ...base, text: htmlText, parse_mode: 'HTML' });
+      const groupMap = { strategic: 'intel_strategic', geo: 'intel_geo', summary: 'intel' };
+      const group = groupMap[slotKey] || slotKey;
+      await upsertTelegramSlot(`reply:${slotKey}`, htmlText, group, slotKey, false);
     } catch (err) {
-      console.error('[Telegram] HTML sendMessage failed:', err.response?.data || err.message);
-      await callTelegram(token, 'sendMessage', { ...base, text: String(plainFallback || htmlText).slice(0, 4050) })
-        .catch(e2 => console.error('[Telegram] Plain sendMessage failed:', e2.response?.data || e2.message));
+      console.error('[Telegram] Reply HTML failed:', err.response?.data || err.message);
+      const base = { chat_id: chatId, disable_web_page_preview: true, text: String(plainFallback || htmlText).slice(0, 4050) };
+      if (threadId) base.message_thread_id = threadId;
+      await callTelegram(token, 'sendMessage', base).catch(() => {});
     }
   };
 
@@ -208,7 +210,7 @@ function startTelegramCallbackListener(dataStore) {
 
           if (cq.data === 'tg_glossary') {
             await callTelegram(token, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
-            await sendReply(chatId, threadId, discordToTelegramHtml(GLOSSARY_TEXT), GLOSSARY_TEXT);
+            await sendReply(chatId, threadId, `glossary:${threadId || 0}`, discordToTelegramHtml(GLOSSARY_TEXT), GLOSSARY_TEXT);
           } else if (cq.data.startsWith('tg_ai:')) {
             const scope = cq.data.split(':')[1] || 'summary';
             await callTelegram(token, 'answerCallbackQuery', {
@@ -217,7 +219,7 @@ function startTelegramCallbackListener(dataStore) {
             }).catch(() => {});
 
             if (!process.env.GEMINI_API_KEY) {
-              await sendReply(chatId, threadId, '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.', 'Chưa cấu hình GEMINI_API_KEY.');
+              await sendReply(chatId, threadId, scope, '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.', 'Chưa cấu hình GEMINI_API_KEY.');
               continue;
             }
             try {
@@ -226,10 +228,10 @@ function startTelegramCallbackListener(dataStore) {
                 systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
               });
               const replyHtml = `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>\n\n${discordToTelegramHtml(aiText)}`;
-              await sendReply(chatId, threadId, replyHtml, `🤖 AI TÓM TẮT TÁC ĐỘNG (${scope})\n\n${aiText}`);
+              await sendReply(chatId, threadId, scope, replyHtml, `🤖 AI TÓM TẮT TÁC ĐỘNG (${scope})\n\n${aiText}`);
             } catch (aiErr) {
               console.error('[Telegram] AI error:', aiErr.message);
-              await sendReply(chatId, threadId, `❌ Lỗi phân tích AI: ${escapeHtml(aiErr.message)}`, `Lỗi phân tích AI: ${aiErr.message}`);
+              await sendReply(chatId, threadId, scope, `❌ Lỗi phân tích AI: ${escapeHtml(aiErr.message)}`, `Lỗi phân tích AI: ${aiErr.message}`);
             }
           }
         }
