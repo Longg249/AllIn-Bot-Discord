@@ -1,7 +1,18 @@
 const axios = require('axios');
+const Parser = require('rss-parser');
 const { formatDateTime } = require('./config');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { scoreIndicators, buildMacroEmbed, buildIntelEmbed, detectCriticalAlerts, formatMacroMessage, formatIntelMessage } = require('./intel-interpreter');
+
+const gdacsParser = new Parser({
+  customFields: {
+    item: [
+      ['gdacs:alertlevel', 'alertLevel'],
+      ['gdacs:eventtype', 'eventType'],
+      ['gdacs:country', 'country'],
+    ],
+  },
+});
 
 const http = axios.create({
   timeout: 8000,
@@ -477,8 +488,48 @@ async function fetchLaunches() {
   }
 }
 
+const GDACS_TYPE_LABELS = {
+  TC: 'Bão lớn',
+  FL: 'Lũ lụt',
+  VO: 'Núi lửa',
+  EQ: 'Động đất',
+  WF: 'Cháy rừng',
+  DR: 'Hạn hán',
+};
+
+async function fetchGDACS() {
+  try {
+    const res = await http.get('https://www.gdacs.org/xml/rss.xml', {
+      timeout: 8000,
+      responseType: 'text',
+    });
+    const feed = await gdacsParser.parseString(res.data);
+    const items = Array.isArray(feed.items) ? feed.items : [];
+    const severe = items
+      .filter(i => i.alertLevel === 'Red' || i.alertLevel === 'Orange')
+      .map(i => ({
+        level: i.alertLevel,
+        type: GDACS_TYPE_LABELS[i.eventType] || i.eventType || 'Thảm họa',
+        country: String(i.country || '').trim(),
+        title: String(i.title || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+        link: String(i.link || '').trim(),
+      }));
+    const red = severe.filter(i => i.level === 'Red');
+    const orange = severe.filter(i => i.level === 'Orange');
+    return {
+      redCount: red.length,
+      orangeCount: orange.length,
+      topEvents: [...red, ...orange].slice(0, 3),
+      redEvents: red.slice(0, 3),
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy UN GDACS:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, fred, outages, firms, opensky] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, gdacs, fred, outages, firms, opensky] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -490,6 +541,7 @@ async function collectMacroAndIntel() {
     fetchAIWatch(),
     fetchCISAKEV(),
     fetchLaunches(),
+    fetchGDACS(),
     fetchFRED(),
     fetchCloudflareOutages(),
     fetchFIRMS(),
@@ -510,6 +562,7 @@ async function collectMacroAndIntel() {
     aiWatch,
     cisaKev,
     launches,
+    gdacs,
     fred,
     outages,
     firms,
@@ -540,6 +593,7 @@ module.exports = {
   fetchGPSJam,
   fetchCISAKEV,
   fetchLaunches,
+  fetchGDACS,
   fetchFRED,
   fetchCloudflareOutages,
   fetchFIRMS,

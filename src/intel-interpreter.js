@@ -271,6 +271,13 @@ function buildIntelEmbed(data, assessment) {
     }
     geoLines.push(`${uIcon} **Động đất USGS (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
   }
+  if (data.gdacs) {
+    const gIcon = data.gdacs.redCount > 0 ? '🔴' : data.gdacs.orangeCount > 0 ? '🟠' : '🟢';
+    const topTxt = data.gdacs.topEvents.length > 0
+      ? `\n> ${data.gdacs.topEvents.map(e => `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${e.country || 'N/A'}): *${e.title}*`).join('\n> ')}`
+      : ' — Không có cảnh báo Cam/Đỏ';
+    geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${topTxt}`);
+  }
   if (data.kp) {
     const kIcon = data.kp.value >= 5 ? '🔴' : data.kp.value >= 4 ? '🟡' : '🟢';
     const kState = data.kp.value >= 5
@@ -362,6 +369,13 @@ function detectCriticalAlerts(data, assessment) {
       text: `🌐 **Cloudflare Radar:** Phát hiện \`${data.outages.count}\` sự cố mạng lớn.`,
     });
   }
+  for (const e of (data.gdacs?.redEvents || [])) {
+    alerts.push({
+      key: `gdacs:${e.link || e.title}`,
+      text: `🌪️ **Thảm họa CẤP ĐỎ (UN GDACS — ${e.type}):** *${e.title}*${e.link ? ` ([Chi tiết](${e.link}))` : ''}`,
+    });
+  }
+
   for (const a of (data.opensky?.squawkAlerts || [])) {
     const label = a.squawk === '7600' ? 'Mất liên lạc' : a.squawk === '7700' ? 'Khẩn cấp' : 'Không tặc / Cảnh báo';
     const meta = [
