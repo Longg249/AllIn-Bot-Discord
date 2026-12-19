@@ -2,7 +2,7 @@ const sqlite3 = require('sqlite3');
 const path = require('path');
 const { onCleanup } = require('./restart');
 
-const DB_PATH = path.join(__dirname, '..', 'game.db');
+const DB_PATH = path.join(__dirname, '..', 'humanity.db');
 const db = new sqlite3.Database(DB_PATH);
 
 db.serialize(() => {
