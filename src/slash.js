@@ -6,7 +6,8 @@ const reminders = require('./reminders');
 const { CHANNELS, formatDateTime } = require('./config');
 const { fetchNews, buildNewsPayload } = require('../webhook-pusher');
 const { collectMacroAndIntel } = require('./intel-sources');
-const { GLOSSARY_TEXT, getActionButtons, buildAiSummaryPrompt } = require('./intel-interpreter');
+const { getGlossaryText, getActionButtons, buildAiSummaryPrompt } = require('./intel-interpreter');
+const { getLang, setLang } = require('./i18n');
 
 function truncate(text, maxLen = 1950) {
   return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
@@ -69,6 +70,18 @@ const slashHandler = async (interaction) => {
       case 'webhook-status':
         await handleWebhookStatus(interaction);
         break;
+
+      case 'lang': {
+        const chosen = interaction.options.getString('language');
+        const next = await setLang(chosen);
+        await interaction.reply({
+          content: next === 'en'
+            ? '🌐 Language switched to **English (`en`)**. Future updates & AI summaries will use English (or press `/intel` / `/macro` now).'
+            : '🌐 Đã chuyển ngôn ngữ sang **Tiếng Việt (`vi`)**. Các bản cập nhật & tóm tắt AI tiếp theo sẽ dùng Tiếng Việt.',
+          ephemeral: true,
+        });
+        break;
+      }
 
       case 'ask':
         await handleAsk(interaction);
@@ -149,22 +162,35 @@ async function handleMacroOrIntel(interaction, type) {
 
 async function handleIntelButton(interaction) {
   if (interaction.customId === 'intel_glossary') {
-    await interaction.reply({ content: GLOSSARY_TEXT, ephemeral: true });
+    await interaction.reply({ content: getGlossaryText(getLang()), ephemeral: true });
+    return;
+  }
+
+  if (interaction.customId === 'intel_lang_toggle') {
+    const next = await setLang(getLang() === 'en' ? 'vi' : 'en');
+    await interaction.reply({
+      content: next === 'en'
+        ? '🌐 Language switched to **English (`en`)**. Press **🤖 AI Impact Summary** or wait for the next refresh (or run `/intel`).'
+        : '🌐 Đã chuyển ngôn ngữ sang **Tiếng Việt (`vi`)**. Bấm **🤖 AI Tóm tắt tác động** hoặc chờ chu kỳ tiếp theo (hoặc gõ `/intel`).',
+      ephemeral: true,
+    });
     return;
   }
 
   if (interaction.customId.startsWith('intel_ai_summary')) {
     await interaction.deferReply({ ephemeral: true });
+    const lang = getLang();
     const scope = interaction.customId.split(':')[1] || 'summary';
     const snap = dataStore.getSnapshotSummary();
     if (!process.env.GEMINI_API_KEY) {
-      await interaction.editReply('🤖 Chưa cấu hình `GEMINI_API_KEY` để tạo tóm tắt AI.');
+      await interaction.editReply(lang === 'en' ? '🤖 `GEMINI_API_KEY` is not configured.' : '🤖 Chưa cấu hình `GEMINI_API_KEY` để tạo tóm tắt AI.');
       return;
     }
-    const prompt = buildAiSummaryPrompt(scope, snap);
-    const response = await ai.askAI(interaction.user.id, prompt, {
-      systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
-    });
+    const prompt = buildAiSummaryPrompt(scope, snap, lang);
+    const sysInst = lang === 'en'
+      ? 'You are a macroeconomics & OSINT analyst for HUMANITY-WATCH. Reply concisely and objectively in English.'
+      : 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.';
+    const response = await ai.askAI(interaction.user.id, prompt, { systemInstruction: sysInst });
     await interaction.editReply(truncate(response, 1900));
   }
 }

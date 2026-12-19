@@ -1,5 +1,6 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { CHANNELS, formatDateTime } = require('./config');
+const { getLang, t } = require('./i18n');
 
 const GLOSSARY_TEXT =
   `📖 **TỪ ĐIỂN NHANH CHỈ SỐ VĨ MÔ & OSINT**\n\n` +
@@ -10,6 +11,20 @@ const GLOSSARY_TEXT =
   `• **Kp-index (Bão từ NOAA):** Thang \`0–9\`. \`>=5\` là bão từ, có thể nhiễu GPS, vệ tinh và lưới điện.\n` +
   `• **USGS >=6.0M:** Động đất mạnh toàn cầu trong 24h có nguy cơ ảnh hưởng chuỗi cung ứng hoặc cáp quang biển.\n` +
   `• **Doomsday Clock:** Đồng hồ Tận thế của BAS (mức 2026: **85 giây** trước nửa đêm).`;
+
+const GLOSSARY_TEXT_EN =
+  `📖 **QUICK GLOSSARY: MACRO & OSINT INDICATORS**\n\n` +
+  `• **VIX (Fear Index):** Expected S&P 500 volatility. \`<15\` calm, \`15–25\` cautious, \`>25\` panic (USD/Gold up, Crypto/Equities pressured).\n` +
+  `• **NFP (US Non-Farm Payrolls):** Monthly US job additions. Hotter than expected → Fed holds rates higher → USD ↑, Gold/Crypto ↓.\n` +
+  `• **CPI (US Inflation YoY):** \`>=3.0%\` hot (hawkish Fed); \`<3.0%\` cooling (risk-on positive).\n` +
+  `• **E-4B Nightwatch:** 4 US nuclear command ("Doomsday") aircraft. \`>=2\` airborne simultaneously signals elevated military readiness.\n` +
+  `• **Kp-index (NOAA Geomagnetic):** \`0–9\` scale. \`>=5\` geomagnetic storm (GPS/satellite/grid interference).\n` +
+  `• **USGS >=6.0M:** Major global earthquakes in 24h risking supply chains or subsea cables.\n` +
+  `• **Doomsday Clock:** BAS existential risk clock (2026: **85 seconds** to midnight).`;
+
+function getGlossaryText(lang = getLang()) {
+  return lang === 'en' ? GLOSSARY_TEXT_EN : GLOSSARY_TEXT;
+}
 
 function scoreIndicators(data) {
   let score = 0;
@@ -131,41 +146,70 @@ function scoreIndicators(data) {
     }
   }
 
-  let level = '🟢 BÌNH THƯỜNG';
+  let level = t('🟢 BÌNH THƯỜNG', '🟢 NORMAL');
   let color = 0x2ecc71;
-  let impact = 'Rủi ro hệ thống thấp — thị trường vận động theo cung cầu bình thường.';
+  let impact = t(
+    'Rủi ro hệ thống thấp — thị trường vận động theo cung cầu bình thường.',
+    'Low systemic risk — markets moving on normal supply and demand.'
+  );
   if (score >= 6) {
-    level = '🔴 BÁO ĐỘNG ĐỎ';
+    level = t('🔴 BÁO ĐỘNG ĐỎ', '🔴 RED ALERT');
     color = 0xe74c3c;
-    impact = 'Nhiều tín hiệu căng thẳng đồng thời — ưu tiên phòng thủ (USD, Vàng), thận trọng tài sản rủi ro.';
+    impact = t(
+      'Nhiều tín hiệu căng thẳng đồng thời — ưu tiên phòng thủ (USD, Vàng), thận trọng tài sản rủi ro.',
+      'Multiple simultaneous stress signals — favor defensive assets (USD, Gold), cautious on risk.'
+    );
   } else if (score >= 3) {
-    level = '🟡 CẢNH GIÁC';
+    level = t('🟡 CẢNH GIÁC', '🟡 ELEVATED');
     color = 0xf1c40f;
-    impact = 'Biến động gia tăng — theo dõi sát tỷ giá USD/VND, Vàng và Crypto.';
+    impact = t(
+      'Biến động gia tăng — theo dõi sát tỷ giá USD/VND, Vàng và Crypto.',
+      'Volatility rising — monitor USD, Gold, and Crypto closely.'
+    );
   }
 
   return { score, level, color, impact, signals };
 }
 
-function getActionButtons(scope = 'summary') {
+function getActionButtons(scope = 'summary', lang = getLang()) {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId('intel_glossary')
-        .setLabel('📖 Từ điển nhanh')
+        .setLabel(t('📖 Từ điển nhanh', '📖 Quick Glossary', lang))
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`intel_ai_summary:${scope}`)
-        .setLabel('🤖 AI Tóm tắt tác động')
+        .setLabel(t('🤖 AI Tóm tắt tác động', '🤖 AI Impact Summary', lang))
         .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('intel_lang_toggle')
+        .setLabel(lang === 'en' ? '🌐 Tiếng Việt' : '🌐 English')
+        .setStyle(ButtonStyle.Secondary),
     ),
   ];
 }
 
-function buildAiSummaryPrompt(scope, snap) {
+function buildAiSummaryPrompt(scope, snap, lang = getLang()) {
+  if (lang === 'en') {
+    const scopeFocusEn = {
+      strategic: 'focusing on Strategic Security, Military Air (E-4B, E-6B, Cobra Ball, CSG), DEFCON, GPSJam, Squawk, and CISA KEV',
+      geo: 'focusing on Geology, Space & Infrastructure (USGS/EMSC, UN GDACS, NOAA Kp, Volcanoes, JPL NEO, Cloudflare Radar, NASA FIRMS)',
+      osint_feed: 'focusing on the latest X / Bluesky OSINT breaking news and geopolitical/market impact',
+      finance: 'focusing on FX, Crypto, Gold, Crude Oil, and Equities',
+      macro: 'focusing on US Macro (VIX, NFP, CPI, Unemployment, Fed Funds, US 10Y)',
+      summary: 'covering overall Macro, OSINT, Systemic Risk, and Markets',
+    }[scope] || 'covering overall Macro, OSINT, and Markets';
+
+    return (
+      `Summarize concisely in 3-4 bullet points in English (${scopeFocusEn}) explaining direct impact on USD, Gold, Crypto, and daily life based on this latest snapshot:\n` +
+      JSON.stringify(snap).slice(0, 3500)
+    );
+  }
+
   const scopeFocus = {
-    strategic: 'trọng tâm là An ninh Chiến lược, Không quân (E-4B, E-6B, Cobra Ball, CSG), GPSJam, Squawk và lỗ hổng CISA KEV',
-    geo: 'trọng tâm là Địa chất, Không gian & Hạ tầng (USGS, UN GDACS, NOAA Kp, Cloudflare Radar, NASA FIRMS)',
+    strategic: 'trọng tâm là An ninh Chiến lược, Không quân (E-4B, E-6B, Cobra Ball, CSG), DEFCON, GPSJam, Squawk và lỗ hổng CISA KEV',
+    geo: 'trọng tâm là Địa chất, Không gian & Hạ tầng (USGS/EMSC, UN GDACS, NOAA Kp, Núi lửa, Tiểu hành tinh, Cloudflare Radar, NASA FIRMS)',
     osint_feed: 'trọng tâm là các tin nóng X / Bluesky OSINT mới nhất và tác động địa chính trị / thị trường',
     finance: 'trọng tâm là Tỷ giá, Crypto, Giá vàng, Xăng dầu và Chứng khoán VN',
     macro: 'trọng tâm là Vĩ mô Mỹ (VIX, NFP, CPI, Thất nghiệp, Fed Funds, US 10Y)',
@@ -228,9 +272,9 @@ function buildMacroEmbed(data, assessment) {
 
   return new EmbedBuilder()
     .setColor(assessment.color)
-    .setTitle('🌐 KINH TẾ VĨ MÔ (#macro-economy)')
+    .setTitle(t('🌐 KINH TẾ VĨ MÔ (#macro-economy)', '🌐 MACROECONOMY (#macro-economy)'))
     .setDescription(sections.join(`\n${DIVIDER}\n`))
-    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+    .setFooter({ text: `HUMANITY-WATCH • ${t('Cập nhật', 'Updated')} ${formatDateTime()}` })
     .setTimestamp();
 }
 
@@ -495,17 +539,17 @@ function buildIntelEmbeds(data, assessment) {
   };
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
-  const strategicEmbed = makeEmbed('☢️ AN NINH CHIẾN LƯỢC, KHÔNG QUÂN & AI', strategicLines.slice(1));
-  const geoEmbed = makeEmbed('🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG', geoLines.slice(1));
+  const strategicEmbed = makeEmbed(t('☢️ AN NINH CHIẾN LƯỢC, KHÔNG QUÂN & AI', '☢️ STRATEGIC SECURITY, AIR & AI'), strategicLines.slice(1));
+  const geoEmbed = makeEmbed(t('🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG', '🌍 GEOLOGY, SPACE & INFRASTRUCTURE'), geoLines.slice(1));
   const summaryLines = [
     ...popLines,
     DIVIDER,
-    `### 🎯 CẢNH BÁO HỆ THỐNG: ${assessment.level} (${assessment.score} điểm)`,
+    `### 🎯 ${t('CẢNH BÁO HỆ THỐNG', 'SYSTEM ALERT')}: ${assessment.level} (${assessment.score} ${t('điểm', 'pts')})`,
     `> 💡 ${assessment.impact}`,
-    breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
-    `🔗 **Đối chiếu nhanh:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
+    breakdown ? `📋 **${t('Chi tiết', 'Breakdown')}:** ${breakdown}` : null,
+    `🔗 **${t('Đối chiếu nhanh', 'Quick Links')}:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
   ].filter(Boolean);
-  const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines);
+  const summaryEmbed = makeEmbed(t('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', '🛰️ HUMANITY-WATCH • OVERVIEW'), summaryLines);
 
   return [strategicEmbed, geoEmbed, summaryEmbed];
 }
@@ -869,6 +913,7 @@ function buildSocialOsintEmbed(osintFeed) {
 
 module.exports = {
   GLOSSARY_TEXT,
+  getGlossaryText,
   scoreIndicators,
   getActionButtons,
   buildAiSummaryPrompt,

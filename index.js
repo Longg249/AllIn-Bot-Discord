@@ -69,6 +69,7 @@ const dataStore = require('./src/data-store');
 const reminders = require('./src/reminders');
 const { autoConfigWebhook } = require('./src/github-config');
 const { CHANNELS, formatDateTime } = require('./src/config');
+const { initLang } = require('./src/i18n');
 const { printStartupDashboard } = require('./src/console-dashboard');
 const { buildApiStatusEmbed } = require('./src/intel-interpreter');
 const { upsertChannelMessage } = require('./src/webhook-server');
@@ -105,6 +106,7 @@ onCleanup(() => {
 });
 
 client.once(Events.ClientReady, async c => {
+  await initLang();
   let publicIp = 'Unknown';
   try {
     const response = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(5000) });

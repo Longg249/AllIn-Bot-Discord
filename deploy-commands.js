@@ -87,6 +87,17 @@ const commands = [
       option.setName('query')
         .setDescription('Tu khoa tim kiem')
         .setRequired(true)),
+  new SlashCommandBuilder()
+    .setName('lang')
+    .setDescription('Chon ngon ngu hien thi (Tieng Viet / English)')
+    .addStringOption(option =>
+      option.setName('language')
+        .setDescription('Ngon ngu / Language')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Tiếng Việt (vi)', value: 'vi' },
+          { name: 'English (en)', value: 'en' }
+        )),
 ].map(cmd => cmd.toJSON());
 
 const RETRY_DELAY_MS = 3000;

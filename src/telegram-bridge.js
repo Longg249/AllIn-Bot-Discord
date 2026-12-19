@@ -1,7 +1,8 @@
 const axios = require('axios');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { formatDateTime } = require('./config');
-const { GLOSSARY_TEXT, buildAiSummaryPrompt } = require('./intel-interpreter');
+const { getGlossaryText, buildAiSummaryPrompt } = require('./intel-interpreter');
+const { getLang, setLang } = require('./i18n');
 const ai = require('./ai');
 
 const tgHttp = axios.create({ timeout: 10000 });
@@ -78,10 +79,12 @@ async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope =
   const snapKey = `tg:${slotKey}:${chatId}:${threadId || 0}`;
   const saved = await getFinanceSnapshot(snapKey).catch(() => null);
   const scope = aiScope || group;
+  const lang = getLang();
   const replyMarkup = withButtons ? {
     inline_keyboard: [[
-      { text: '📖 Từ điển nhanh', callback_data: 'tg_glossary' },
-      { text: '🤖 AI Tóm tắt tác động', callback_data: `tg_ai:${scope}` },
+      { text: lang === 'en' ? '📖 Glossary' : '📖 Từ điển nhanh', callback_data: 'tg_glossary' },
+      { text: lang === 'en' ? '🤖 AI Summary' : '🤖 AI Tóm tắt tác động', callback_data: `tg_ai:${scope}` },
+      { text: lang === 'en' ? '🌐 Tiếng Việt' : '🌐 English', callback_data: `tg_lang:${scope}` },
     ]],
   } : undefined;
   const body = {
@@ -238,28 +241,43 @@ function startTelegramCallbackListener(dataStore) {
 
           if (cq.data === 'tg_glossary') {
             await callTelegram(token, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
-            await sendReply(chatId, threadId, `glossary:${threadId || 0}`, discordToTelegramHtml(GLOSSARY_TEXT), GLOSSARY_TEXT);
-          } else if (cq.data.startsWith('tg_ai:')) {
+            const gText = getGlossaryText(getLang());
+            await sendReply(chatId, threadId, `glossary:${threadId || 0}`, discordToTelegramHtml(gText), gText);
+          } else if (cq.data.startsWith('tg_lang:')) {
             const scope = cq.data.split(':')[1] || 'summary';
+            const next = await setLang(getLang() === 'en' ? 'vi' : 'en');
             await callTelegram(token, 'answerCallbackQuery', {
               callback_query_id: cq.id,
-              text: '🤖 Đang phân tích dữ liệu...',
+              text: next === 'en' ? '🌐 Switched to English (en)' : '🌐 Đã chuyển sang Tiếng Việt (vi)',
+            }).catch(() => {});
+            const msgTxt = next === 'en'
+              ? '🌐 Language switched to <b>English (en)</b>. Next updates & AI summaries will be in English.'
+              : '🌐 Đã chuyển ngôn ngữ sang <b>Tiếng Việt (vi)</b>. Các bản cập nhật & tóm tắt AI tiếp theo sẽ dùng Tiếng Việt.';
+            await sendReply(chatId, threadId, `lang:${scope}`, msgTxt, msgTxt.replace(/<[^>]+>/g, ''));
+          } else if (cq.data.startsWith('tg_ai:')) {
+            const scope = cq.data.split(':')[1] || 'summary';
+            const lang = getLang();
+            await callTelegram(token, 'answerCallbackQuery', {
+              callback_query_id: cq.id,
+              text: lang === 'en' ? '🤖 Analyzing data...' : '🤖 Đang phân tích dữ liệu...',
             }).catch(() => {});
 
             if (!process.env.GEMINI_API_KEY) {
-              await sendReply(chatId, threadId, scope, '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code> để tạo tóm tắt AI.', 'Chưa cấu hình GEMINI_API_KEY.');
+              await sendReply(chatId, threadId, scope, '🤖 Chưa cấu hình <code>GEMINI_API_KEY</code>.', 'GEMINI_API_KEY not configured.');
               continue;
             }
             try {
-              const prompt = buildAiSummaryPrompt(scope, dataStore.getSnapshotSummary());
-              const aiText = await ai.askAI(userId, prompt, {
-                systemInstruction: 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.',
-              });
-              const replyHtml = `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>\n\n${discordToTelegramHtml(aiText)}`;
-              await sendReply(chatId, threadId, scope, replyHtml, `🤖 AI TÓM TẮT TÁC ĐỘNG (${scope})\n\n${aiText}`);
+              const prompt = buildAiSummaryPrompt(scope, dataStore.getSnapshotSummary(), lang);
+              const sysInst = lang === 'en'
+                ? 'You are a macroeconomics & OSINT analyst for HUMANITY-WATCH. Reply concisely and objectively in English.'
+                : 'Bạn là chuyên gia phân tích tài chính vĩ mô & OSINT của HUMANITY-WATCH. Trả lời tiếng Việt súc tích, khách quan, dễ hiểu.';
+              const aiText = await ai.askAI(userId, prompt, { systemInstruction: sysInst });
+              const header = lang === 'en' ? `🤖 <b>AI IMPACT SUMMARY (${escapeHtml(scope)})</b>` : `🤖 <b>AI TÓM TẮT TÁC ĐỘNG (${escapeHtml(scope)})</b>`;
+              const replyHtml = `${header}\n\n${discordToTelegramHtml(aiText)}`;
+              await sendReply(chatId, threadId, scope, replyHtml, `${header.replace(/<[^>]+>/g, '')}\n\n${aiText}`);
             } catch (aiErr) {
               console.error('[Telegram] AI error:', aiErr.message);
-              await sendReply(chatId, threadId, scope, `❌ Lỗi phân tích AI: ${escapeHtml(aiErr.message)}`, `Lỗi phân tích AI: ${aiErr.message}`);
+              await sendReply(chatId, threadId, scope, `❌ AI Error: ${escapeHtml(aiErr.message)}`, `AI Error: ${aiErr.message}`);
             }
           }
         }
