@@ -194,12 +194,12 @@ function buildMacroEmbed(data, assessment) {
         ? 'Thận trọng (`15–25`) → Dòng tiền phòng thủ nhẹ'
         : 'Êm ả (`<15`) → Ưu tiên tài sản rủi ro';
     sections.push([
-      `### ${icon} CHỈ SỐ SỢ HÃI (VIX)`,
+      `### ${icon} [CHỈ SỐ SỢ HÃI (VIX)](https://finance.yahoo.com/quote/%5EVIX)`,
       `• **Giá:** \`${data.vix.price.toFixed(2)}\` (${sign}${diff.toFixed(2)} / ${sign}${pct.toFixed(2)}%)`,
       `• **Trạng thái:** ${state}`,
     ].join('\n\n'));
   } else {
-    sections.push(`### ⚪ CHỈ SỐ SỢ HÃI (VIX)\n\n*Chưa có dữ liệu*`);
+    sections.push(`### ⚪ [CHỈ SỐ SỢ HÃI (VIX)](https://finance.yahoo.com/quote/%5EVIX)\n\n*Chưa có dữ liệu*`);
   }
 
   if (data.fred) {
@@ -209,13 +209,13 @@ function buildMacroEmbed(data, assessment) {
     if (typeof data.fred.fedFunds === 'number') rateParts.push(`**Lãi suất Fed:** \`${data.fred.fedFunds.toFixed(2)}%\``);
     if (typeof data.fred.us10y === 'number') rateParts.push(`**US 10Y:** \`${data.fred.us10y.toFixed(2)}%\``);
     sections.push([
-      `### 💼 VIỆC LÀM, LÃI SUẤT & LẠM PHÁT MỸ (FRED)`,
+      `### 💼 [VIỆC LÀM, LÃI SUẤT & LẠM PHÁT MỸ (FRED)](https://fred.stlouisfed.org/)`,
       `${nfpIcon} **NFP:** \`${data.fred.nfpTotalK.toLocaleString()}K\` (${data.fred.nfpChangeK >= 0 ? '+' : ''}${data.fred.nfpChangeK}K/tháng) | **Thất nghiệp:** \`${data.fred.unrate}%\``,
       `${cpiIcon} **CPI (YoY):** \`${data.fred.cpiYoY.toFixed(2)}%\` *(ngưỡng nóng >=3.0%)*${rateParts.length ? ` | ${rateParts.join(' | ')}` : ''}`,
     ].join('\n\n'));
   } else {
     sections.push([
-      `### 💼 VIỆC LÀM & LẠM PHÁT MỸ (FRED)`,
+      `### 💼 [VIỆC LÀM & LẠM PHÁT MỸ (FRED)](https://fred.stlouisfed.org/)`,
       `• *Chưa cấu hình \`FRED_API_KEY\`*`,
       `• **Ngưỡng theo dõi:** NFP \`>+200K\` hoặc CPI \`>=3.0%\` → Fed giữ lãi suất cao, USD ↑`,
     ].join('\n\n'));
@@ -276,13 +276,13 @@ function buildIntelEmbeds(data, assessment) {
   const eCountText = data.e4b ? `\`${data.e4b.count}/4\` đang bay${eLinks ? ` (${eLinks})` : ''} — ${eNote}` : eNote;
   const strategicLines = [
     '### ☢️ AN NINH CHIẾN LƯỢC & AI',
-    `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
+    `${eIcon} **[E-4B Nightwatch](https://globe.adsb.lol/):** ${eCountText}`,
   ];
   if (data.defcon) {
     const d = data.defcon;
     const dIcon = d.level <= 2 ? '🔴' : d.level === 3 ? '🟡' : '🟢';
     const dInfo = [d.codeName ? `*${d.codeName}*` : null, d.summary || null].filter(Boolean).join(' — ');
-    strategicLines.push(`${dIcon} [**DEFCON (OSINT Estimate)**](${d.url}): \`DEFCON ${d.level}\`${dInfo ? ` (${dInfo})` : ''}`);
+    strategicLines.push(`${dIcon} **[DEFCON (OSINT Estimate)](${d.url}):** \`DEFCON ${d.level}\`${dInfo ? ` (${dInfo})` : ''}`);
   }
   if (data.milAir) {
     const e6Links = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 2);
@@ -290,7 +290,7 @@ function buildIntelEmbeds(data, assessment) {
     const e6Note = e6Links ? ` (${e6Links})` : '';
     const cbNote = cbLinks ? ` (${cbLinks})` : '';
     strategicLines.push(
-      `🛩️ **Không quân Chiến lược (adsb.lol):** \`${data.milAir.total}\` máy bay quân sự | ` +
+      `🛩️ **[Không quân Chiến lược (adsb.lol)](https://globe.adsb.lol/):** \`${data.milAir.total}\` máy bay quân sự | ` +
       `E-6B TACAMO \`${data.milAir.e6b}\`${e6Note} · RC-135 \`${data.milAir.rc135}\` (Cobra Ball \`${data.milAir.cobraBall || 0}\`${cbNote}) · RQ-4 \`${data.milAir.rq4}\` · Tiếp dầu \`${data.milAir.tankers}\``
     );
   }
@@ -298,18 +298,18 @@ function buildIntelEmbeds(data, assessment) {
     const csgSummary = data.csg.deployed.length > 0
       ? data.csg.deployed.map(c => `\`${c.ship}\` (${c.location})`).join(' · ')
       : 'Không có tàu triển khai xa';
-    strategicLines.push(`🚢 **Tàu sân bay Mỹ (CSG):** \`${data.csg.count}\` nhóm đang triển khai\n> ${csgSummary}`);
+    strategicLines.push(`🚢 **[Tàu sân bay Mỹ (CSG)](http://www.gonavy.jp/CVLocation.html):** \`${data.csg.count}\` nhóm đang triển khai\n> ${csgSummary}`);
   }
   if (data.gpsjam) {
     const dSign = data.gpsjam.delta > 0 ? '+' : '';
-    strategicLines.push(`📡 **Nhiễu GPS (GPSJam):** \`${data.gpsjam.count}\` vùng (${dSign}${data.gpsjam.delta}) · ngày \`${data.gpsjam.date}\``);
+    strategicLines.push(`📡 **[Nhiễu GPS (GPSJam)](https://gpsjam.org/):** \`${data.gpsjam.count}\` vùng (${dSign}${data.gpsjam.delta}) · ngày \`${data.gpsjam.date}\``);
   }
   if (data.opensky) {
     const staleSample = (data.opensky.staleSample || [])
       .map(s => `\`${s.callsign}\` (${Math.floor(s.ageSec / 60)}p)`)
       .join(', ');
     const staleNote = staleSample ? ` *(vd: ${staleSample})*` : '';
-    strategicLines.push(`✈️ **OpenSky Network:** \`${data.opensky.airborne.toLocaleString('en-US')}\` chuyến bay | Mất tín hiệu ADS-B (>=3p): \`${data.opensky.staleCount || 0}\`${staleNote}`);
+    strategicLines.push(`✈️ **[OpenSky Network](https://opensky-network.org/network/explorer):** \`${data.opensky.airborne.toLocaleString('en-US')}\` chuyến bay | Mất tín hiệu ADS-B (>=3p): \`${data.opensky.staleCount || 0}\`${staleNote}`);
 
     const alerts = data.opensky.squawkAlerts || [];
     const squawkLabel = (code) => (code === '7600' ? 'Mất liên lạc' : code === '7700' ? 'Khẩn cấp' : 'Không tặc/Cảnh báo');
@@ -319,9 +319,9 @@ function buildIntelEmbeds(data, assessment) {
         const csTxt = a.icao24 ? `[${a.callsign}](https://globe.adsb.lol/?icao=${a.icao24})` : `\`${a.callsign}\``;
         return `${csTxt} (**${a.squawk}** · ${squawkLabel(a.squawk)}${alt} · ${a.phase || ''})`;
       }).join(' · ');
-      strategicLines.push(`🆘 **Squawk 7500/7600/7700:** ${alertText}`);
+      strategicLines.push(`🆘 **[Squawk 7500/7600/7700](https://globe.adsb.lol/):** ${alertText}`);
     } else {
-      strategicLines.push(`🟢 **Squawk 7500/7600/7700:** \`0\` chuyến bay khẩn cấp / mất liên lạc`);
+      strategicLines.push(`🟢 **[Squawk 7500/7600/7700](https://globe.adsb.lol/):** \`0\` chuyến bay khẩn cấp / mất liên lạc`);
     }
   }
   if (data.cisaKev) {
@@ -343,21 +343,21 @@ function buildIntelEmbeds(data, assessment) {
       ].filter(Boolean);
       detailLine = `\n> ${parts.join(' · ')}`;
     }
-    strategicLines.push(`🛡️ **An ninh mạng (CISA KEV):** \`${k.recent7d}\` lỗ hổng khai thác thực tế (KEV / 7 ngày)${detailLine}`);
+    strategicLines.push(`🛡️ **[An ninh mạng (CISA KEV)](https://www.cisa.gov/known-exploited-vulnerabilities-catalog):** \`${k.recent7d}\` lỗ hổng khai thác thực tế (KEV / 7 ngày)${detailLine}`);
   }
   if (data.launches) {
-    strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
+    strategicLines.push(`🚀 **[Phóng tên lửa sắp tới](https://rocketlaunch.live/):** *${data.launches.name}* (${data.launches.netText})`);
   }
-  strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
+  strategicLines.push(`☢️ **[Doomsday Clock](https://thebulletin.org/doomsday-clock/):** \`${data.baselines.doomsdayClock}\``);
   const nuc = data.baselines.nuclear;
   if (nuc) {
-    strategicLines.push(`💣 **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
+    strategicLines.push(`💣 **[Kho hạt nhân (${nuc.source})](https://www.sipri.org/yearbook):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
   }
   if (data.missileWatch && data.missileWatch.topItems?.length > 0) {
     const itemsTxt = data.missileWatch.topItems
       .map(m => `• *${m.title}*`)
       .join('\n> ');
-    strategicLines.push(`🚀 [**Theo dõi Tên lửa / Hạt nhân (72h)**](https://news.google.com/search?q=ballistic+missile+OR+ICBM+OR+nuclear+test): \`${data.missileWatch.count72h}\` tin mới\n> ${itemsTxt}`);
+    strategicLines.push(`🚀 **[Theo dõi Tên lửa / Hạt nhân (72h)](https://news.google.com/search?q=ballistic+missile+OR+ICBM+OR+nuclear+test):** \`${data.missileWatch.count72h}\` tin mới\n> ${itemsTxt}`);
   }
   if (data.aiWatch && (data.aiWatch.agi || data.aiWatch.risk)) {
     const fmtMarket = (label, item) => {
@@ -367,9 +367,9 @@ function buildIntelEmbeds(data, assessment) {
     const parts = [];
     if (data.aiWatch.agi) parts.push(fmtMarket('AGI', data.aiWatch.agi));
     if (data.aiWatch.risk) parts.push(fmtMarket('Rủi ro AI', data.aiWatch.risk));
-    strategicLines.push(`🤖 **AI / AGI Watch (Manifold + FLI 2026):**\n> ${parts.join('\n> ')}`);
+    strategicLines.push(`🤖 **[AI / AGI Watch (Manifold + FLI 2026)](https://futureoflife.org/ai-safety-index/):**\n> ${parts.join('\n> ')}`);
   } else {
-    strategicLines.push(`🤖 **AI / AGI Watch:** ${data.baselines.aiWatch}`);
+    strategicLines.push(`🤖 **[AI / AGI Watch](https://futureoflife.org/ai-safety-index/):** ${data.baselines.aiWatch}`);
   }
   sections.push(strategicLines.join('\n\n'));
 
@@ -391,7 +391,7 @@ function buildIntelEmbeds(data, assessment) {
       detail = `Mới nhất ${magTxt} tại *${l.place}*${meta ? ` (${meta})` : ''}`;
     }
     const srcTag = data.usgs.fallbackUsed ? 'EMSC (Fallback)' : 'USGS + EMSC';
-    geoLines.push(`${uIcon} **Động đất ${srcTag} (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
+    geoLines.push(`${uIcon} **[Động đất ${srcTag} (>=6.0M)](https://earthquake.usgs.gov/earthquakes/map/):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
   }
   if (data.gdacs) {
     const gIcon = data.gdacs.redCount > 0 ? '🔴' : data.gdacs.orangeCount > 0 ? '🟠' : '🟢';
@@ -406,7 +406,7 @@ function buildIntelEmbeds(data, assessment) {
         return `${e.level === 'Red' ? '🔴' : '🟠'} **${e.type}** (${ctry}): ${titleTxt}`;
       }).join('\n> ')}`
       : ' — Không có cảnh báo Cam/Đỏ';
-    geoLines.push(`${gIcon} **Thảm họa Toàn cầu (UN GDACS):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${shownNote}${topTxt}`);
+    geoLines.push(`${gIcon} **[Thảm họa Toàn cầu (UN GDACS)](https://www.gdacs.org/):** 🔴 \`${data.gdacs.redCount}\` Đỏ · 🟠 \`${data.gdacs.orangeCount}\` Cam${shownNote}${topTxt}`);
   }
   if (data.kp) {
     const kIcon = data.kp.value >= 5 ? '🔴' : data.kp.value >= 4 ? '🟡' : '🟢';
@@ -415,17 +415,17 @@ function buildIntelEmbeds(data, assessment) {
       : data.kp.value >= 4
         ? 'Nhiễu từ nhẹ (`4.0–4.9`)'
         : 'Yên tĩnh (`<4`) — tín hiệu vệ tinh/GPS ổn định';
-    geoLines.push(`${kIcon} **Bão từ NOAA:** \`Kp ${data.kp.value}\` — ${kState}`);
+    geoLines.push(`${kIcon} **[Bão từ NOAA](https://www.swpc.noaa.gov/):** \`Kp ${data.kp.value}\` — ${kState}`);
   }
   if (data.iss) {
-    geoLines.push(`🛸 **Trạm ISS:** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\` · ${data.iss.visibility}`);
+    geoLines.push(`🛸 **[Trạm ISS](https://www.astroviewer.net/iss/en/):** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\` · ${data.iss.visibility}`);
   }
   if (data.outages) {
     const vnNote = typeof data.outages.vnCount7d === 'number' ? ` · Việt Nam (7 ngày): \`${data.outages.vnCount7d}\`` : '';
-    geoLines.push(`${data.outages.count > 0 || data.outages.vnCount7d > 0 ? '🔴' : '🟢'} **Cloudflare Radar (Sự cố mạng):** Toàn cầu (24h): \`${data.outages.count}\`${vnNote}`);
+    geoLines.push(`${data.outages.count > 0 || data.outages.vnCount7d > 0 ? '🔴' : '🟢'} **[Cloudflare Radar (Sự cố mạng)](https://radar.cloudflare.com/):** Toàn cầu (24h): \`${data.outages.count}\`${vnNote}`);
   }
   if (data.firms) {
-    geoLines.push(`🔥 **Điểm nóng nhiệt (NASA FIRMS 24h):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
+    geoLines.push(`🔥 **[Điểm nóng nhiệt (NASA FIRMS 24h)](https://firms.modaps.eosdis.nasa.gov/map/):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
   }
   sections.push(geoLines.join('\n\n'));
 
@@ -433,10 +433,10 @@ function buildIntelEmbeds(data, assessment) {
   const popLines = ['### 📊 CHỈ SỐ NHÂN LOẠI *(Dân số · Lương thực · Khí hậu · Di cư · Dịch bệnh)*'];
   if (data.population) {
     const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
-    popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
+    popLines.push(`• **[Dân số thế giới](https://www.worldometers.info/world-population/):** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
   }
   const h = data.baselines.hunger;
-  popLines.push(`• **Thiếu đói (FAO & GHI 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
+  popLines.push(`• **[Thiếu đói (FAO & GHI 2026)](https://www.globalhungerindex.org/):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
   if (data.climate) {
     const c = data.climate;
     const parts = [
@@ -444,17 +444,17 @@ function buildIntelEmbeds(data, assessment) {
       c.tempAnomaly ? `Nhiệt độ \`+${c.tempAnomaly}°C\`` : null,
       c.co2Date ? `*(${c.co2Date})*` : null,
     ].filter(Boolean).join(' · ');
-    popLines.push(`• **Khí hậu (NOAA/NASA):** ${parts}`);
+    popLines.push(`• **[Khí hậu (NOAA/NASA)](https://climate.nasa.gov/):** ${parts}`);
   }
   if (data.unhcr) {
     const u = data.unhcr;
-    popLines.push(`• **Tị nạn & Di dời (UNHCR ${u.year}):** \`${u.refugeesM}M\` tị nạn · \`${u.idpsM}M\` di dời nội địa · \`${u.asylumM}M\` xin tị nạn`);
+    popLines.push(`• **[Tị nạn & Di dời (UNHCR ${u.year})](https://www.unhcr.org/refugee-statistics/):** \`${u.refugeesM}M\` tị nạn · \`${u.idpsM}M\` di dời nội địa · \`${u.asylumM}M\` xin tị nạn`);
   }
   if (data.who) {
     const w = data.who;
     const titleTxt = w.url ? `[${w.title}](${w.url})` : `*${w.title}*`;
     const ts = w.timeMs ? ` (<t:${Math.floor(w.timeMs / 1000)}:R>)` : '';
-    popLines.push(`• **Dịch bệnh WHO (DONs):** ${titleTxt}${ts}`);
+    popLines.push(`• **[Dịch bệnh WHO (DONs)](https://www.who.int/emergencies/disease-outbreak-news):** ${titleTxt}${ts}`);
   }
   const makeEmbed = (title, bodyLines) => {
     let desc = bodyLines.join('\n\n') || '*Chưa có dữ liệu*';
@@ -479,7 +479,6 @@ function buildIntelEmbeds(data, assessment) {
     `> 💡 ${assessment.impact}`,
     breakdown ? `📋 **Chi tiết:** ${breakdown}` : null,
     `🔗 **Đối chiếu nhanh:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
-    `🌐 **Nguồn:** [ADS-B](https://globe.adsb.lol/) · [CSG](http://www.gonavy.jp/CVLocation.html) · [GPSJam](https://gpsjam.org/) · [KEV](https://www.cisa.gov/kev) · [USGS](https://earthquake.usgs.gov/) · [NOAA](https://www.swpc.noaa.gov/) · [Radar](https://radar.cloudflare.com/) · [FIRMS](https://firms.modaps.eosdis.nasa.gov/) · [SIPRI](https://www.sipri.org/)`,
   ].filter(Boolean);
   const summaryEmbed = makeEmbed('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', summaryLines);
 
