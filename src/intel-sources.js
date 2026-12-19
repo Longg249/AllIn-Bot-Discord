@@ -830,8 +830,43 @@ async function fetchSocialOSINT() {
   return deduped.length > 0 ? { items: deduped, sourcesCount: handles.length + rssUrls.length } : null;
 }
 
+const DEFCON_NAMES = {
+  1: 'COCKED PISTOL',
+  2: 'FAST PACE',
+  3: 'ROUND HOUSE',
+  4: 'DOUBLE TAKE',
+  5: 'FADE OUT',
+};
+
+async function fetchDEFCON() {
+  try {
+    const res = await http.get('https://www.defconlevel.com/current-level.php', {
+      timeout: 8000,
+      responseType: 'text',
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+    });
+    const text = String(res.data || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    const m = text.match(/OSINT Estimate\s+DEFCON\s*([1-5])\s+([A-Z\s]+?)\s+LIVE/i)
+      || text.match(/DEFCON\s*([1-5])\s*\(([^)]+)\)/i)
+      || text.match(/DEFCON\s*([1-5])/i);
+    if (!m) return null;
+    const level = Number(m[1]);
+    const codeName = (m[2] || DEFCON_NAMES[level] || '').trim();
+    const descMatch = text.match(new RegExp(`DEFCON\\s*${level}\\s*\\([^)]+\\):\\s*([^.]+)`, 'i'));
+    return {
+      level,
+      codeName: codeName || DEFCON_NAMES[level] || '',
+      summary: descMatch ? descMatch[1].trim() : null,
+      url: 'https://www.defconlevel.com/current-level.php',
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy DEFCON (OSINT):', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -850,6 +885,7 @@ async function collectMacroAndIntel() {
     fetchFIRMS(),
     fetchOpenSky(),
     fetchSocialOSINT(),
+    fetchDEFCON(),
   ]);
 
   const raw = {
@@ -873,6 +909,7 @@ async function collectMacroAndIntel() {
     firms,
     opensky,
     osintFeed,
+    defcon,
   };
 
   const assessment = scoreIndicators(raw);
@@ -907,5 +944,6 @@ module.exports = {
   fetchOpenSky,
   fetchAIWatch,
   fetchSocialOSINT,
+  fetchDEFCON,
   collectMacroAndIntel,
 };

@@ -43,6 +43,7 @@ function printCycleDashboard({ raw, assessment, newsCount, alertsCount, okCount,
   const cpi = r.fred?.cpiYoY !== undefined ? `${r.fred.cpiYoY.toFixed(2)}%` : 'N/A';
   const nfp = r.fred?.nfpChangeK !== undefined ? `${r.fred.nfpChangeK >= 0 ? '+' : ''}${r.fred.nfpChangeK}K` : 'N/A';
   const e4b = r.e4b ? `${r.e4b.count}/4` : 'N/A';
+  const defcon = r.defcon ? `D${r.defcon.level}` : 'N/A';
   const e6b = r.milAir ? r.milAir.e6b : 'N/A';
   const cb = r.milAir ? r.milAir.cobraBall : 'N/A';
   const mil = r.milAir ? r.milAir.total : 'N/A';
@@ -66,7 +67,7 @@ function printCycleDashboard({ raw, assessment, newsCount, alertsCount, okCount,
     padLine(`RUI RO   : ${riskTxt}`),
     padLine(`PUSH     : OK ${okCount} | Loi ${failCount} | Tin tuc: ${newsCount} bai | Alerts: ${alertsCount}`),
     padLine(`VI MO    : VIX ${vix} | CPI ${cpi} | NFP ${nfp}`),
-    padLine(`QUAN SU  : E-4B ${e4b} | E-6B ${e6b} | CobraBall ${cb} | MilAir ${mil} | CSG ${csg}`),
+    padLine(`QUAN SU  : DEFCON ${defcon} | E-4B ${e4b} | E-6B ${e6b} | CobraBall ${cb} | CSG ${csg}`),
     padLine(`AN NINH  : KEV(7d) ${kev} | Squawk ${sqk} | GPSJam ${gps} | Radar ${radar}`),
     padLine(`DIA CHAT : USGS ${usgs} | Kp ${kp} | GDACS ${gdacs} | FIRMS ${firms}`),
     padLine(`KE TIEP  : ${nextTxt}`),

@@ -118,6 +118,18 @@ function scoreIndicators(data) {
       signals.push({ name: 'GPSJam', status: '🟢', pts: 0, note: `${data.gpsjam.count} vùng` });
     }
   }
+  if (typeof data.defcon?.level === 'number') {
+    const lv = data.defcon.level;
+    if (lv <= 2) {
+      score += 2;
+      signals.push({ name: 'DEFCON', status: '🔴', pts: 2, note: `DEFCON ${lv}` });
+    } else if (lv === 3) {
+      score += 1;
+      signals.push({ name: 'DEFCON', status: '🟡', pts: 1, note: `DEFCON ${lv}` });
+    } else {
+      signals.push({ name: 'DEFCON', status: '🟢', pts: 0, note: `DEFCON ${lv}` });
+    }
+  }
 
   let level = '🟢 BÌNH THƯỜNG';
   let color = 0x2ecc71;
@@ -266,6 +278,12 @@ function buildIntelEmbeds(data, assessment) {
     '### ☢️ AN NINH CHIẾN LƯỢC & AI',
     `${eIcon} **E-4B Nightwatch:** ${eCountText}`,
   ];
+  if (data.defcon) {
+    const d = data.defcon;
+    const dIcon = d.level <= 2 ? '🔴' : d.level === 3 ? '🟡' : '🟢';
+    const dInfo = [d.codeName ? `*${d.codeName}*` : null, d.summary || null].filter(Boolean).join(' — ');
+    strategicLines.push(`${dIcon} [**DEFCON (OSINT Estimate)**](${d.url}): \`DEFCON ${d.level}\`${dInfo ? ` (${dInfo})` : ''}`);
+  }
   if (data.milAir) {
     const e6Links = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 2);
     const cbLinks = fmtAircraftLinks(data.milAir.cobraBallAircraft, data.milAir.cobraBallCallsigns, 2);
@@ -491,6 +509,19 @@ function detectCriticalAlerts(data, assessment) {
       verified: 'CONFIRMED',
       title: `VIX hoảng loạn (${data.vix.price.toFixed(2)})`,
       text: `📈 **[LEVEL 2 • WARNING]** **VIX hoảng loạn (${data.vix.price.toFixed(2)}):** Biến động thị trường tăng vọt (>25).`,
+    });
+  }
+  if (typeof data.defcon?.level === 'number' && data.defcon.level <= 3) {
+    const d = data.defcon;
+    const sev = d.level <= 2 ? 3 : 2;
+    alerts.push({
+      eventId: 'defcon:osint',
+      key: `defcon:osint:${d.level}`,
+      category: 'military',
+      severity: sev,
+      verified: 'OSINT Estimate (defconlevel.com)',
+      title: `DEFCON ${d.level} (${d.codeName || 'OSINT'})`,
+      text: `${sev === 3 ? '🔴 **[LEVEL 3 • CRITICAL]**' : '🟡 **[LEVEL 2 • WARNING]**'} [**DEFCON (OSINT Estimate)**](${d.url}): \`DEFCON ${d.level}\`${d.codeName ? ` (*${d.codeName}*)` : ''}${d.summary ? ` — ${d.summary}` : ''}`,
     });
   }
   if (typeof data.e4b?.count === 'number' && data.e4b.count >= 2) {
@@ -739,6 +770,7 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     ['Radar', () => (process.env.CLOUDFLARE_RADAR_TOKEN ? Boolean(raw?.outages) : null)],
     ['FIRMS', () => (process.env.FIRMS_MAP_KEY ? Boolean(raw?.firms) : null)],
     ['SocialOSINT', () => Boolean(raw?.osintFeed)],
+    ['DEFCON', () => Boolean(raw?.defcon)],
   ];
 
   const apiLine = raw
