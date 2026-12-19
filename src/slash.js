@@ -6,8 +6,8 @@ const reminders = require('./reminders');
 const { CHANNELS, formatDateTime } = require('./config');
 const { fetchNews, buildNewsPayload } = require('../webhook-pusher');
 const { collectMacroAndIntel } = require('./intel-sources');
-const { getGlossaryText, getActionButtons, buildAiSummaryPrompt } = require('./intel-interpreter');
-const { getLang, setLang } = require('./i18n');
+const { getGlossaryText, getActionButtons, buildAiSummaryPrompt, scoreIndicators, buildMacroEmbed, buildIntelEmbeds } = require('./intel-interpreter');
+const { getLang, getUserLang, setUserLang } = require('./i18n');
 
 function truncate(text, maxLen = 1950) {
   return text.length > maxLen ? text.slice(0, maxLen) + '...' : text;
@@ -73,11 +73,11 @@ const slashHandler = async (interaction) => {
 
       case 'lang': {
         const chosen = interaction.options.getString('language');
-        const next = await setLang(chosen);
+        const next = await setUserLang(interaction.user.id, chosen);
         await interaction.reply({
           content: next === 'en'
-            ? '🌐 Language switched to **English (`en`)**. Future updates & AI summaries will use English (or press `/intel` / `/macro` now).'
-            : '🌐 Đã chuyển ngôn ngữ sang **Tiếng Việt (`vi`)**. Các bản cập nhật & tóm tắt AI tiếp theo sẽ dùng Tiếng Việt.',
+            ? '🌐 Your personal language is now **English (`en`)** (applies to your AI summaries, glossary, `/intel`, `/macro`, `/ask`).'
+            : '🌐 Ngôn ngữ riêng của bạn đã chuyển sang **Tiếng Việt (`vi`)** (áp dụng cho tóm tắt AI, từ điển, `/intel`, `/macro`, `/ask`).',
           ephemeral: true,
         });
         break;
@@ -152,7 +152,12 @@ async function handleMacroOrIntel(interaction, type) {
     cached = isMacro ? dataStore.getMacro() : dataStore.getIntel();
   }
 
-  if (cached.embeds?.length) {
+  if (cached.raw) {
+    const userLang = await getUserLang(interaction.user.id);
+    const assess = scoreIndicators(cached.raw, userLang);
+    const embeds = isMacro ? [buildMacroEmbed(cached.raw, assess, userLang)] : buildIntelEmbeds(cached.raw, assess, userLang);
+    await interaction.editReply({ content: '', embeds, components: getActionButtons(isMacro ? 'macro' : 'summary', userLang) });
+  } else if (cached.embeds?.length) {
     await interaction.editReply({ content: '', embeds: cached.embeds, components: getActionButtons() });
   } else {
     const body = truncate(`${cached.content}\n⏰ *Cập nhật: ${formatDateTime(cached.updatedAt)}*`, 1900);
@@ -162,16 +167,18 @@ async function handleMacroOrIntel(interaction, type) {
 
 async function handleIntelButton(interaction) {
   if (interaction.customId === 'intel_glossary') {
-    await interaction.reply({ content: getGlossaryText(getLang()), ephemeral: true });
+    const userLang = await getUserLang(interaction.user.id);
+    await interaction.reply({ content: getGlossaryText(userLang), ephemeral: true });
     return;
   }
 
   if (interaction.customId === 'intel_lang_toggle') {
-    const next = await setLang(getLang() === 'en' ? 'vi' : 'en');
+    const cur = await getUserLang(interaction.user.id);
+    const next = await setUserLang(interaction.user.id, cur === 'en' ? 'vi' : 'en');
     await interaction.reply({
       content: next === 'en'
-        ? '🌐 Language switched to **English (`en`)**. Press **🤖 AI Impact Summary** or wait for the next refresh (or run `/intel`).'
-        : '🌐 Đã chuyển ngôn ngữ sang **Tiếng Việt (`vi`)**. Bấm **🤖 AI Tóm tắt tác động** hoặc chờ chu kỳ tiếp theo (hoặc gõ `/intel`).',
+        ? '🌐 Your personal language is now **English (`en`)**. Press **🤖 AI Impact Summary** / **📖 Quick Glossary** or run `/intel` to view in English.'
+        : '🌐 Ngôn ngữ riêng của bạn đã chuyển sang **Tiếng Việt (`vi`)**. Bấm **🤖 AI Tóm tắt tác động** / **📖 Từ điển nhanh** hoặc gõ `/intel` để xem bằng Tiếng Việt.',
       ephemeral: true,
     });
     return;
@@ -179,7 +186,7 @@ async function handleIntelButton(interaction) {
 
   if (interaction.customId.startsWith('intel_ai_summary')) {
     await interaction.deferReply({ ephemeral: true });
-    const lang = getLang();
+    const lang = await getUserLang(interaction.user.id);
     const scope = interaction.customId.split(':')[1] || 'summary';
     const snap = dataStore.getSnapshotSummary();
     if (!process.env.GEMINI_API_KEY) {

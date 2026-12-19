@@ -2,7 +2,7 @@ const axios = require('axios');
 const { getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
 const { formatDateTime } = require('./config');
 const { getGlossaryText, buildAiSummaryPrompt } = require('./intel-interpreter');
-const { getLang, setLang } = require('./i18n');
+const { getLang, getUserLang, setUserLang } = require('./i18n');
 const ai = require('./ai');
 
 const tgHttp = axios.create({ timeout: 10000 });
@@ -263,11 +263,13 @@ function startTelegramCallbackListener(dataStore) {
             const rawText = String(msgIn.text).trim();
             const langMatch = rawText.match(/^\/lang(?:@\w+)?(?:\s+(vi|en))?$/i);
             if (langMatch) {
-              const targetLang = langMatch[1] ? langMatch[1].toLowerCase() : (getLang() === 'en' ? 'vi' : 'en');
-              const next = await setLang(targetLang);
+              const uid = `tg:${msgIn.from?.id || mChatId}`;
+              const cur = await getUserLang(uid);
+              const targetLang = langMatch[1] ? langMatch[1].toLowerCase() : (cur === 'en' ? 'vi' : 'en');
+              const next = await setUserLang(uid, targetLang);
               const replyTxt = next === 'en'
-                ? '🌐 Language switched to <b>English (en)</b>. Next updates & AI replies will use English.'
-                : '🌐 Đã chuyển ngôn ngữ sang <b>Tiếng Việt (vi)</b>. Các bản cập nhật & trả lời AI tiếp theo sẽ dùng Tiếng Việt.';
+                ? '🌐 Your personal language is now <b>English (en)</b> (AI replies & glossary will use English).'
+                : '🌐 Ngôn ngữ riêng của bạn đã chuyển sang <b>Tiếng Việt (vi)</b> (trả lời AI & từ điển sẽ dùng Tiếng Việt).';
               await callTelegram(token, 'sendMessage', {
                 chat_id: mChatId,
                 ...(mThreadId ? { message_thread_id: mThreadId } : {}),
@@ -281,7 +283,8 @@ function startTelegramCallbackListener(dataStore) {
             if ((isChatTopic && !rawText.startsWith('/')) || isAskCmd) {
               const question = isAskCmd ? rawText.replace(/^\/ask(@\w+)?\s+/i, '').trim() : rawText;
               if (!question) continue;
-              const lang = getLang();
+              const uid = `tg:${msgIn.from?.id || mChatId}`;
+              const lang = await getUserLang(uid);
               if (!process.env.GEMINI_API_KEY) {
                 await callTelegram(token, 'sendMessage', {
                   chat_id: mChatId,
@@ -320,22 +323,23 @@ function startTelegramCallbackListener(dataStore) {
 
           if (cq.data === 'tg_glossary') {
             await callTelegram(token, 'answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
-            const gText = getGlossaryText(getLang());
+            const gText = getGlossaryText(await getUserLang(userId));
             await sendReply(chatId, threadId, `glossary:${threadId || 0}`, discordToTelegramHtml(gText), gText);
           } else if (cq.data.startsWith('tg_lang:')) {
             const scope = cq.data.split(':')[1] || 'summary';
-            const next = await setLang(getLang() === 'en' ? 'vi' : 'en');
+            const cur = await getUserLang(userId);
+            const next = await setUserLang(userId, cur === 'en' ? 'vi' : 'en');
             await callTelegram(token, 'answerCallbackQuery', {
               callback_query_id: cq.id,
-              text: next === 'en' ? '🌐 Switched to English (en)' : '🌐 Đã chuyển sang Tiếng Việt (vi)',
+              text: next === 'en' ? '🌐 Your language: English (en)' : '🌐 Ngôn ngữ riêng: Tiếng Việt (vi)',
             }).catch(() => {});
             const msgTxt = next === 'en'
-              ? '🌐 Language switched to <b>English (en)</b>. Next updates & AI summaries will be in English.'
-              : '🌐 Đã chuyển ngôn ngữ sang <b>Tiếng Việt (vi)</b>. Các bản cập nhật & tóm tắt AI tiếp theo sẽ dùng Tiếng Việt.';
+              ? '🌐 Your personal language is now <b>English (en)</b>. Your AI summaries & glossary will use English.'
+              : '🌐 Ngôn ngữ riêng của bạn đã chuyển sang <b>Tiếng Việt (vi)</b>. Tóm tắt AI & từ điển của bạn sẽ dùng Tiếng Việt.';
             await sendReply(chatId, threadId, `lang:${scope}`, msgTxt, msgTxt.replace(/<[^>]+>/g, ''));
           } else if (cq.data.startsWith('tg_ai:')) {
             const scope = cq.data.split(':')[1] || 'summary';
-            const lang = getLang();
+            const lang = await getUserLang(userId);
             await callTelegram(token, 'answerCallbackQuery', {
               callback_query_id: cq.id,
               text: lang === 'en' ? '🤖 Analyzing data...' : '🤖 Đang phân tích dữ liệu...',

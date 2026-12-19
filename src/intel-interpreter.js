@@ -26,7 +26,7 @@ function getGlossaryText(lang = getLang()) {
   return lang === 'en' ? GLOSSARY_TEXT_EN : GLOSSARY_TEXT;
 }
 
-function scoreIndicators(data) {
+function scoreIndicators(data, lang = getLang()) {
   let score = 0;
   const signals = [];
 
@@ -146,25 +146,28 @@ function scoreIndicators(data) {
     }
   }
 
-  let level = t('🟢 BÌNH THƯỜNG', '🟢 NORMAL');
+  let level = t('🟢 BÌNH THƯỜNG', '🟢 NORMAL', lang);
   let color = 0x2ecc71;
   let impact = t(
     'Rủi ro hệ thống thấp — thị trường vận động theo cung cầu bình thường.',
-    'Low systemic risk — markets moving on normal supply and demand.'
+    'Low systemic risk — markets moving on normal supply and demand.',
+    lang
   );
   if (score >= 6) {
-    level = t('🔴 BÁO ĐỘNG ĐỎ', '🔴 RED ALERT');
+    level = t('🔴 BÁO ĐỘNG ĐỎ', '🔴 RED ALERT', lang);
     color = 0xe74c3c;
     impact = t(
       'Nhiều tín hiệu căng thẳng đồng thời — ưu tiên phòng thủ (USD, Vàng), thận trọng tài sản rủi ro.',
-      'Multiple simultaneous stress signals — favor defensive assets (USD, Gold), cautious on risk.'
+      'Multiple simultaneous stress signals — favor defensive assets (USD, Gold), cautious on risk.',
+      lang
     );
   } else if (score >= 3) {
-    level = t('🟡 CẢNH GIÁC', '🟡 ELEVATED');
+    level = t('🟡 CẢNH GIÁC', '🟡 ELEVATED', lang);
     color = 0xf1c40f;
     impact = t(
       'Biến động gia tăng — theo dõi sát tỷ giá USD/VND, Vàng và Crypto.',
-      'Volatility rising — monitor USD, Gold, and Crypto closely.'
+      'Volatility rising — monitor USD, Gold, and Crypto closely.',
+      lang
     );
   }
 
@@ -235,7 +238,7 @@ function buildAiSummaryPrompt(scope, snap, lang = getLang()) {
 
 const DIVIDER = '────────────────────────';
 
-function buildMacroEmbed(data, assessment) {
+function buildMacroEmbed(data, assessment, lang = getLang()) {
   const sections = [];
 
   if (data.vix) {
@@ -283,9 +286,9 @@ function buildMacroEmbed(data, assessment) {
 
   return new EmbedBuilder()
     .setColor(assessment.color)
-    .setTitle(t('🌐 KINH TẾ VĨ MÔ (#macro-economy)', '🌐 MACROECONOMY (#macro-economy)'))
+    .setTitle(t('🌐 KINH TẾ VĨ MÔ (#macro-economy)', '🌐 MACROECONOMY (#macro-economy)', lang))
     .setDescription(sections.join(`\n${DIVIDER}\n`))
-    .setFooter({ text: `HUMANITY-WATCH • ${t('Cập nhật', 'Updated')} ${formatDateTime()}` })
+    .setFooter({ text: `HUMANITY-WATCH • ${t('Cập nhật', 'Updated', lang)} ${formatDateTime()}` })
     .setTimestamp();
 }
 
@@ -316,7 +319,7 @@ function fmtAircraftLinks(aircraft, callsigns, limit = 3) {
   return '';
 }
 
-function buildIntelEmbeds(data, assessment) {
+function buildIntelEmbeds(data, assessment, lang = getLang()) {
   const sections = [];
 
   const eIcon = !data.e4b ? '⚪' : data.e4b.count >= 2 ? '🔴' : data.e4b.count === 1 ? '🟡' : '🟢';
@@ -550,17 +553,17 @@ function buildIntelEmbeds(data, assessment) {
   };
 
   const breakdown = assessment.signals.map(s => `${s.status} ${s.name} (+${s.pts})`).join('  ·  ');
-  const strategicEmbed = makeEmbed(t('☢️ AN NINH CHIẾN LƯỢC, KHÔNG QUÂN & AI', '☢️ STRATEGIC SECURITY, AIR & AI'), strategicLines.slice(1));
-  const geoEmbed = makeEmbed(t('🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG', '🌍 GEOLOGY, SPACE & INFRASTRUCTURE'), geoLines.slice(1));
+  const strategicEmbed = makeEmbed(t('☢️ AN NINH CHIẾN LƯỢC, KHÔNG QUÂN & AI', '☢️ STRATEGIC SECURITY, AIR & AI', lang), strategicLines.slice(1));
+  const geoEmbed = makeEmbed(t('🌍 ĐỊA CHẤT, KHÔNG GIAN & HẠ TẦNG', '🌍 GEOLOGY, SPACE & INFRASTRUCTURE', lang), geoLines.slice(1));
   const summaryLines = [
     ...popLines,
     DIVIDER,
-    `### 🎯 ${t('CẢNH BÁO HỆ THỐNG', 'SYSTEM ALERT')}: ${assessment.level} (${assessment.score} ${t('điểm', 'pts')})`,
+    `### 🎯 ${t('CẢNH BÁO HỆ THỐNG', 'SYSTEM ALERT')}: ${assessment.level} (${assessment.score} ${t('điểm', 'pts', lang)})`,
     `> 💡 ${assessment.impact}`,
-    breakdown ? `📋 **${t('Chi tiết', 'Breakdown')}:** ${breakdown}` : null,
-    `🔗 **${t('Đối chiếu nhanh', 'Quick Links')}:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
+    breakdown ? `📋 **${t('Chi tiết', 'Breakdown', lang)}:** ${breakdown}` : null,
+    `🔗 **${t('Đối chiếu nhanh', 'Quick Links', lang)}:** <#${CHANNELS.INTEL_STRATEGIC}> · <#${CHANNELS.INTEL_GEO}> · <#${CHANNELS.FINANCE_PUSH}> · <#${CHANNELS.MACRO_PUSH}> · <#${CHANNELS.ALERTS}>`,
   ].filter(Boolean);
-  const summaryEmbed = makeEmbed(t('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', '🛰️ HUMANITY-WATCH • OVERVIEW'), summaryLines);
+  const summaryEmbed = makeEmbed(t('🛰️ GIÁM SÁT NHÂN LOẠI • TỔNG HỢP', '🛰️ HUMANITY-WATCH • OVERVIEW', lang), summaryLines);
 
   return [strategicEmbed, geoEmbed, summaryEmbed];
 }
