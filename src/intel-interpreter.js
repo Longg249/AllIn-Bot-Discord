@@ -349,6 +349,10 @@ function buildIntelEmbeds(data, assessment) {
     strategicLines.push(`🚀 **Phóng tên lửa sắp tới:** *${data.launches.name}* (${data.launches.netText})`);
   }
   strategicLines.push(`☢️ **Doomsday Clock:** \`${data.baselines.doomsdayClock}\``);
+  const nuc = data.baselines.nuclear;
+  if (nuc) {
+    strategicLines.push(`💣 **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
+  }
   if (data.missileWatch && data.missileWatch.topItems?.length > 0) {
     const itemsTxt = data.missileWatch.topItems
       .map(m => `• *${m.title}*`)
@@ -425,18 +429,14 @@ function buildIntelEmbeds(data, assessment) {
   }
   sections.push(geoLines.join('\n\n'));
 
-  // Slow-moving demographic, food security & nuclear arsenal indicators at the bottom
-  const popLines = ['### 📊 CHỈ SỐ BIẾN ĐỘNG CHẬM *(Dân số · Lương thực · Hạt nhân)*'];
+  // Slow-moving humanity indicators
+  const popLines = ['### 📊 CHỈ SỐ NHÂN LOẠI *(Dân số · Lương thực · Khí hậu · Di cư · Dịch bệnh)*'];
   if (data.population) {
     const perDay = Math.round(Number(data.population.perSec) * 86400).toLocaleString('en-US');
     popLines.push(`• **Dân số thế giới:** \`${data.population.count.toLocaleString('en-US')}\` *(+${data.population.perSec}/giây · ~+${perDay}/ngày)*`);
   }
   const h = data.baselines.hunger;
   popLines.push(`• **Thiếu đói (FAO & GHI 2026):** \`${h.hungry}\` (\`${h.pct}\`) | Mất ANLT: \`${h.insecure}\` | GHI \`${h.ghi}\` · Điểm nóng: ${h.hotspots}`);
-  const nuc = data.baselines.nuclear;
-  if (nuc) {
-    popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
-  }
   if (data.climate) {
     const c = data.climate;
     const parts = [
