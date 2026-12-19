@@ -50,7 +50,20 @@ const SCHEMA = [
     data TEXT NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS event_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    severity INTEGER NOT NULL,
+    verified TEXT,
+    title TEXT NOT NULL,
+    details TEXT,
+    lat REAL,
+    lon REAL,
+    created_at INTEGER NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders (notified, remind_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_event_logs_time ON event_logs (created_at DESC)`,
 ];
 
 const init = (async () => {
@@ -87,6 +100,18 @@ module.exports = {
       'INSERT OR REPLACE INTO finance_snapshots (key, data, updated_at) VALUES (?, ?, ?)',
       [key, JSON.stringify(data), Date.now()]
     );
+  },
+  logEvent: async ({ eventId, category, severity, verified = null, title, details = null, lat = null, lon = null }) => {
+    await init;
+    await run(
+      'INSERT INTO event_logs (event_id, category, severity, verified, title, details, lat, lon, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [String(eventId), String(category), Number(severity || 1), verified, String(title), details, lat, lon, Date.now()]
+    );
+  },
+  getRecentEvents: async (limit = 100) => {
+    await init;
+    const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
+    return all('SELECT event_id, category, severity, verified, title, details, lat, lon, created_at FROM event_logs ORDER BY created_at DESC LIMIT ?', [safeLimit]);
   },
   ready: init,
   run,

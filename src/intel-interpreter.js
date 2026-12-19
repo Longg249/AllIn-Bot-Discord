@@ -222,6 +222,21 @@ function buildMacroEmbed(data, assessment) {
     .setTimestamp();
 }
 
+function buildStaticMapUrl(lat, lon, zoom = 5) {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || isNaN(lat) || isNaN(lon)) return null;
+  const la = Number(lat).toFixed(4);
+  const lo = Number(lon).toFixed(4);
+  return `https://static-maps.yandex.ru/1.x/?ll=${lo},${la}&z=${zoom}&l=map&size=600,300&pt=${lo},${la},pm2rdm&lang=en_US`;
+}
+
+function fmtDiscordTime(msOrIso) {
+  if (!msOrIso) return null;
+  const ms = typeof msOrIso === 'number' ? msOrIso : new Date(msOrIso).getTime();
+  if (!ms || isNaN(ms)) return null;
+  const unix = Math.floor(ms / 1000);
+  return `<t:${unix}:f> (<t:${unix}:R>)`;
+}
+
 function fmtAircraftLinks(aircraft, callsigns, limit = 3) {
   if (Array.isArray(aircraft) && aircraft.length > 0) {
     return aircraft.slice(0, limit)
@@ -342,15 +357,19 @@ function buildIntelEmbeds(data, assessment) {
     let detail = 'Không có trận >=6.0M gần đây';
     if (data.usgs.latest) {
       const l = data.usgs.latest;
+      const vBadge = l.verified ? `✅ CONFIRMED (${(l.sources || ['USGS', 'EMSC']).join(' + ')})` : `⚠️ UNVERIFIED (${(l.sources || ['USGS']).join('')})`;
+      const timeStr = l.timeMs ? fmtDiscordTime(l.timeMs) : l.timeText;
       const meta = [
         l.depthKm !== null ? `sâu ${l.depthKm} km` : null,
-        l.timeText || null,
+        timeStr || null,
+        vBadge,
         l.tsunami ? '⚠️ Sóng thần' : null,
       ].filter(Boolean).join(' · ');
       const magTxt = l.url ? `[M${l.mag}](${l.url})` : `\`M${l.mag}\``;
       detail = `Mới nhất ${magTxt} tại *${l.place}*${meta ? ` (${meta})` : ''}`;
     }
-    geoLines.push(`${uIcon} **Động đất USGS (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
+    const srcTag = data.usgs.fallbackUsed ? 'EMSC (Fallback)' : 'USGS + EMSC';
+    geoLines.push(`${uIcon} **Động đất ${srcTag} (>=6.0M):** \`${data.usgs.count24h}\` trận/24h · \`${data.usgs.count7d}\` trận/7 ngày\n> ${detail}`);
   }
   if (data.gdacs) {
     const gIcon = data.gdacs.redCount > 0 ? '🔴' : data.gdacs.orangeCount > 0 ? '🟠' : '🟢';
@@ -454,75 +473,142 @@ function detectCriticalAlerts(data, assessment) {
 
   if (assessment?.score >= 6) {
     alerts.push({
-      key: `score-red:${dayKey}`,
-      text: `🔴 **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}`,
+      eventId: `score-red:${dayKey}`,
+      key: `score-red:${dayKey}:${assessment.score}`,
+      category: 'system_risk',
+      severity: 3,
+      verified: 'CONFIRMED',
+      title: `Báo động đỏ hệ thống (${assessment.score} điểm)`,
+      text: `🔴 **[LEVEL 3 • CRITICAL]** **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}`,
     });
   }
   if (typeof data.vix?.price === 'number' && data.vix.price > 25) {
     alerts.push({
-      key: `vix-panic:${dayKey}`,
-      text: `📈 **VIX hoảng loạn (${data.vix.price.toFixed(2)}):** Biến động thị trường tăng vọt (>25).`,
+      eventId: `vix-panic:${dayKey}`,
+      key: `vix-panic:${dayKey}:${data.vix.price.toFixed(1)}`,
+      category: 'macro',
+      severity: 2,
+      verified: 'CONFIRMED',
+      title: `VIX hoảng loạn (${data.vix.price.toFixed(2)})`,
+      text: `📈 **[LEVEL 2 • WARNING]** **VIX hoảng loạn (${data.vix.price.toFixed(2)}):** Biến động thị trường tăng vọt (>25).`,
     });
   }
   if (typeof data.e4b?.count === 'number' && data.e4b.count >= 2) {
     const cs = fmtAircraftLinks(data.e4b.aircraft, data.e4b.callsigns, 4) || 'Không rõ callsign';
+    const firstPos = (data.e4b.aircraft || []).find(a => typeof a.lat === 'number' && typeof a.lon === 'number');
     alerts.push({
+      eventId: `e4b:${dayKey}`,
       key: `e4b:${dayKey}:${data.e4b.count}:${(data.e4b.callsigns || []).join(',')}`,
-      text: `✈️ **E-4B Nightwatch (${data.e4b.count}/4 đang bay):** ${cs}`,
+      category: 'military',
+      severity: 3,
+      verified: 'CONFIRMED (adsb.lol)',
+      title: `E-4B Nightwatch (${data.e4b.count}/4 đang bay)`,
+      lat: firstPos?.lat ?? null,
+      lon: firstPos?.lon ?? null,
+      mapUrl: firstPos ? buildStaticMapUrl(firstPos.lat, firstPos.lon, 4) : null,
+      text: `✈️ **[LEVEL 3 • CRITICAL]** **E-4B Nightwatch (${data.e4b.count}/4 đang bay):** ${cs}`,
     });
   }
   if (typeof data.milAir?.cobraBall === 'number' && data.milAir.cobraBall >= 1) {
     const cs = fmtAircraftLinks(data.milAir.cobraBallAircraft, data.milAir.cobraBallCallsigns, 3) || 'Không rõ callsign';
     alerts.push({
+      eventId: `cobrall:${dayKey}`,
       key: `cobrall:${dayKey}:${data.milAir.cobraBall}:${(data.milAir.cobraBallCallsigns || []).join(',')}`,
-      text: `🚀 **RC-135S Cobra Ball (${data.milAir.cobraBall} chiếc đang bay):** ${cs} — máy bay đo đạc quỹ đạo tên lửa đạn đạo.`,
+      category: 'military',
+      severity: 3,
+      verified: 'CONFIRMED (adsb.lol)',
+      title: `RC-135S Cobra Ball (${data.milAir.cobraBall} chiếc)`,
+      text: `🚀 **[LEVEL 3 • CRITICAL]** **RC-135S Cobra Ball (${data.milAir.cobraBall} chiếc đang bay):** ${cs} — máy bay đo đạc quỹ đạo tên lửa đạn đạo.`,
     });
   }
   if (typeof data.milAir?.e6b === 'number' && data.milAir.e6b >= 2) {
     const cs = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 4) || 'Không rõ callsign';
     alerts.push({
+      eventId: `e6b:${dayKey}`,
       key: `e6b:${dayKey}:${data.milAir.e6b}:${(data.milAir.e6bCallsigns || []).join(',')}`,
-      text: `☢️ **E-6B Mercury TACAMO (${data.milAir.e6b} chiếc đang bay):** ${cs} — máy bay chuyển tiếp lệnh hạt nhân.`,
+      category: 'military',
+      severity: 3,
+      verified: 'CONFIRMED (adsb.lol)',
+      title: `E-6B Mercury TACAMO (${data.milAir.e6b} chiếc)`,
+      text: `☢️ **[LEVEL 3 • CRITICAL]** **E-6B Mercury TACAMO (${data.milAir.e6b} chiếc đang bay):** ${cs} — máy bay chuyển tiếp lệnh hạt nhân.`,
     });
   }
   if (typeof data.usgs?.count24h === 'number' && data.usgs.count24h >= 1 && data.usgs.latest) {
     const l = data.usgs.latest;
+    const magNum = Number(l.mag);
+    const sev = (magNum >= 7.0 || l.tsunami) ? 3 : 2;
+    const sevTag = sev === 3 ? '[LEVEL 3 • CRITICAL]' : '[LEVEL 2 • WARNING]';
+    const vStatus = l.verified ? `CONFIRMED (${(l.sources || ['USGS', 'EMSC']).join(' + ')})` : `UNVERIFIED (${(l.sources || ['USGS']).join('')})`;
+    const vBadge = l.verified ? `✅ **${vStatus}**` : `⚠️ **${vStatus}**`;
     const magTxt = l.url ? `[M${l.mag}](${l.url})` : `M${l.mag}`;
+    const timeStr = l.timeMs ? fmtDiscordTime(l.timeMs) : (l.timeText || '');
     alerts.push({
-      key: `usgs:${l.mag}:${l.place}:${l.timeText || dayKey}`,
-      text: `🌋 **Động đất mạnh ${magTxt}** tại *${l.place}*${l.tsunami ? ' (⚠️ Cảnh báo sóng thần)' : ''}`,
+      eventId: `eq:${l.eventId || `${l.place}:${dayKey}`}`,
+      key: `eq:${l.eventId || l.place}:${l.mag}:${l.verified ? 1 : 0}:${l.tsunami ? 1 : 0}`,
+      category: 'earthquake',
+      severity: sev,
+      verified: vStatus,
+      title: `Động đất M${l.mag} tại ${l.place}`,
+      lat: l.lat ?? null,
+      lon: l.lon ?? null,
+      mapUrl: buildStaticMapUrl(l.lat, l.lon, 5),
+      text: `🌋 **${sevTag}** **Động đất mạnh ${magTxt}** tại *${l.place}*${l.tsunami ? ' (⚠️ Cảnh báo sóng thần)' : ''}\n> ${vBadge}${l.depthKm !== null ? ` · Sâu \`${l.depthKm} km\`` : ''}${timeStr ? ` · ${timeStr}` : ''}`,
     });
   }
   if (typeof data.kp?.value === 'number' && data.kp.value >= 5) {
     alerts.push({
+      eventId: `kp:${dayKey}`,
       key: `kp:${dayKey}:${Math.floor(data.kp.value)}`,
-      text: `☀️ **Bão từ NOAA (Kp ${data.kp.value}):** Nguy cơ nhiễu GPS, vệ tinh và lưới điện.`,
+      category: 'space_weather',
+      severity: data.kp.value >= 7 ? 3 : 2,
+      verified: 'CONFIRMED (NOAA)',
+      title: `Bão từ NOAA Kp ${data.kp.value}`,
+      text: `☀️ **[LEVEL ${data.kp.value >= 7 ? '3 • CRITICAL' : '2 • WARNING'}]** **Bão từ NOAA (Kp ${data.kp.value}):** Nguy cơ nhiễu GPS, vệ tinh và lưới điện.`,
     });
   }
   if (typeof data.outages?.count === 'number' && data.outages.count > 0) {
     alerts.push({
+      eventId: `radar:${dayKey}`,
       key: `radar:${dayKey}:${data.outages.count}`,
-      text: `🌐 **Cloudflare Radar:** Phát hiện \`${data.outages.count}\` sự cố mạng lớn.`,
+      category: 'infra',
+      severity: 2,
+      verified: 'CONFIRMED (Cloudflare)',
+      title: `Cloudflare Radar (${data.outages.count} sự cố mạng)`,
+      text: `🌐 **[LEVEL 2 • WARNING]** **Cloudflare Radar:** Phát hiện \`${data.outages.count}\` sự cố mạng lớn.`,
     });
   }
   for (const e of (data.gdacs?.redEvents || [])) {
     alerts.push({
+      eventId: `gdacs:${e.link || e.title}`,
       key: `gdacs:${e.link || e.title}`,
-      text: `🌪️ **Thảm họa CẤP ĐỎ (UN GDACS — ${e.type}):** *${e.title}*${e.link ? ` ([Chi tiết](${e.link}))` : ''}`,
+      category: 'disaster',
+      severity: 3,
+      verified: 'CONFIRMED (UN GDACS)',
+      title: `Thảm họa CẤP ĐỎ (${e.type}): ${e.title}`,
+      text: `🌪️ **[LEVEL 3 • CRITICAL]** **Thảm họa CẤP ĐỎ (UN GDACS — ${e.type}):** *${e.title}*${e.link ? ` ([Chi tiết](${e.link}))` : ''}`,
     });
   }
 
   for (const a of (data.opensky?.squawkAlerts || [])) {
     const label = a.squawk === '7600' ? 'Mất liên lạc' : a.squawk === '7700' ? 'Khẩn cấp' : 'Không tặc / Cảnh báo';
+    const sev = a.squawk === '7600' ? 2 : 3;
     const meta = [
       typeof a.altM === 'number' ? `Độ cao \`${a.altM.toLocaleString('en-US')} m\`` : null,
       typeof a.speedKmh === 'number' ? `Tốc độ \`${a.speedKmh} km/h\`` : null,
       a.phase || null,
-      a.icao24 ? `[Theo dõi ADS-B](https://globe.adsbexchange.com/?icao=${a.icao24})` : null,
+      a.icao24 ? `[Theo dõi ADS-B](https://globe.adsb.lol/?icao=${a.icao24})` : null,
     ].filter(Boolean).join(' · ');
     alerts.push({
-      key: `squawk:${a.icao24 || a.callsign}:${a.squawk}:${dayKey}`,
-      text: `🆘 **Chuyến bay \`${a.callsign}\` phát mã ${a.squawk}** (${label}${a.country ? ` · ${a.country}` : ''})${meta ? `\n> ${meta}` : ''}`,
+      eventId: `squawk:${a.icao24 || a.callsign}:${a.squawk}:${dayKey}`,
+      key: `squawk:${a.icao24 || a.callsign}:${a.squawk}:${a.phase || ''}:${dayKey}`,
+      category: 'aviation',
+      severity: sev,
+      verified: 'CONFIRMED (OpenSky)',
+      title: `Squawk ${a.squawk} — ${a.callsign}`,
+      lat: a.lat ?? null,
+      lon: a.lon ?? null,
+      mapUrl: buildStaticMapUrl(a.lat, a.lon, 6),
+      text: `🆘 **[LEVEL ${sev === 3 ? '3 • CRITICAL' : '2 • WARNING'}]** **Chuyến bay \`${a.callsign}\` phát mã ${a.squawk}** (${label}${a.country ? ` · ${a.country}` : ''})${meta ? `\n> ${meta}` : ''}`,
     });
   }
 
@@ -530,25 +616,45 @@ function detectCriticalAlerts(data, assessment) {
     if (u.type === 'phase') {
       const alt = typeof u.altM === 'number' ? ` · độ cao \`${u.altM.toLocaleString('en-US')} m\`` : '';
       alerts.push({
+        eventId: `squawk:${u.icao24}:${u.squawk}:${dayKey}`,
         key: `squawk-upd:${u.icao24}:${u.squawk}:${u.phase}:${dayKey}`,
-        text: `📡 **Cập nhật \`${u.callsign}\` (${u.squawk}):** ${u.prevPhase} → **${u.phase}**${alt}`,
+        category: 'aviation',
+        severity: 1,
+        verified: 'CONFIRMED (OpenSky)',
+        title: `Cập nhật ${u.callsign} (${u.squawk})`,
+        text: `📡 **[LEVEL 1 • INFO]** **Cập nhật \`${u.callsign}\` (${u.squawk}):** ${u.prevPhase} → **${u.phase}**${alt}`,
       });
     } else if (u.type === 'landed') {
       alerts.push({
+        eventId: `squawk:${u.icao24}:${u.prevSquawk}:${dayKey}`,
         key: `squawk-clr:${u.icao24}:${u.prevSquawk}:landed:${dayKey}`,
-        text: `🛬 **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã hạ cánh an toàn trên mặt đất.`,
+        category: 'aviation',
+        severity: 1,
+        verified: 'CONFIRMED (OpenSky)',
+        title: `${u.callsign} đã hạ cánh`,
+        text: `🛬 **[LEVEL 1 • INFO]** **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã hạ cánh an toàn trên mặt đất.`,
       });
     } else if (u.type === 'cleared') {
       const alt = typeof u.altM === 'number' ? ` · độ cao \`${u.altM.toLocaleString('en-US')} m\`` : '';
       alerts.push({
+        eventId: `squawk:${u.icao24}:${u.prevSquawk}:${dayKey}`,
         key: `squawk-clr:${u.icao24}:${u.prevSquawk}:cleared:${dayKey}`,
-        text: `✅ **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã tắt mã khẩn cấp (Squawk hiện tại: \`${u.newSquawk || 'bình thường'}\`${alt}).`,
+        category: 'aviation',
+        severity: 1,
+        verified: 'CONFIRMED (OpenSky)',
+        title: `${u.callsign} đã tắt mã khẩn cấp`,
+        text: `✅ **[LEVEL 1 • INFO]** **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã tắt mã khẩn cấp (Squawk hiện tại: \`${u.newSquawk || 'bình thường'}\`${alt}).`,
       });
     } else if (u.type === 'off_radar') {
       const alt = typeof u.lastAltM === 'number' ? ` (độ cao cuối \`${u.lastAltM.toLocaleString('en-US')} m\`)` : '';
       alerts.push({
+        eventId: `squawk:${u.icao24}:${u.prevSquawk}:${dayKey}`,
         key: `squawk-clr:${u.icao24}:${u.prevSquawk}:off:${dayKey}`,
-        text: `⚪ **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã rời khỏi vùng phủ radar OpenSky${alt}.`,
+        category: 'aviation',
+        severity: 1,
+        verified: 'CONFIRMED (OpenSky)',
+        title: `${u.callsign} rời vùng phủ radar`,
+        text: `⚪ **[LEVEL 1 • INFO]** **Cập nhật \`${u.callsign}\` (từng phát ${u.prevSquawk}):** Đã rời khỏi vùng phủ radar OpenSky${alt}.`,
       });
     }
   }
@@ -556,13 +662,33 @@ function detectCriticalAlerts(data, assessment) {
   return alerts;
 }
 
-function buildAlertEmbed(alerts) {
-  return new EmbedBuilder()
-    .setColor(0xe74c3c)
-    .setTitle('🚨 CẢNH BÁO SỰ KIỆN KHẨN CẤP (#alerts)')
-    .setDescription(alerts.map(a => `• ${a.text}`).join('\n\n'))
-    .setFooter({ text: 'HUMANITY-WATCH • Critical Alert System' })
+function buildAlertEmbed(alerts, opts = {}) {
+  const maxSev = Math.max(1, ...alerts.map(a => Number(a.severity || 2)));
+  const color = maxSev >= 3 ? 0xe74c3c : maxSev === 2 ? 0xf1c40f : 0x3498db;
+  const sevTitle = maxSev >= 3
+    ? '🚨 CẢNH BÁO CRITICAL (#alerts)'
+    : maxSev === 2
+      ? '⚠️ CẢNH BÁO WARNING (#alerts)'
+      : 'ℹ️ THÔNG TIN CẬP NHẬT (#alerts)';
+
+  const parts = alerts.map(a => `• ${a.text}`);
+  if (opts.aiSummary) {
+    parts.push(`🤖 **AI Tóm tắt bối cảnh:**\n> ${String(opts.aiSummary).replace(/\n+/g, '\n> ')}`);
+  }
+
+  let desc = parts.join('\n\n');
+  if (desc.length > 4096) desc = desc.slice(0, 4090) + '\n...';
+
+  const eb = new EmbedBuilder()
+    .setColor(color)
+    .setTitle(sevTitle)
+    .setDescription(desc)
+    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
     .setTimestamp();
+
+  const mapUrl = opts.mapUrl || alerts.find(a => a.mapUrl)?.mapUrl;
+  if (mapUrl) eb.setImage(mapUrl);
+  return eb;
 }
 
 function buildApiStatusEmbed(dataStore, rawOverride = null) {

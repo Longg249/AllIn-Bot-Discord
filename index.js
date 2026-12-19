@@ -178,6 +178,11 @@ client.once(Events.ClientReady, async c => {
       };
       addTimeout(refreshBotStatus, 15000);
       addTimer(refreshBotStatus, 1800000);
+      addTimer(async () => {
+        try {
+          await announceChannel.send(`💚 **System Healthy** — Uptime: \`${Math.floor(process.uptime() / 3600)}h\` | ${formatDateTime()}`);
+        } catch (_) {}
+      }, 24 * 60 * 60 * 1000);
     }
   } catch (e) {
     console.error('Failed to announce bot online:', e.message);

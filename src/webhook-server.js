@@ -1,12 +1,15 @@
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
-const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot } = require('./database');
+const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
 const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
 const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts } = require('./telegram-bridge');
+const ai = require('./ai');
 
 const MAX_BODY_SIZE = 1024 * 1024;
 
@@ -60,6 +63,36 @@ module.exports = (client) => {
       }
       status.server = { uptime: process.uptime() };
       sendJson(res, 200, status);
+      return;
+    }
+
+    if (req.method === 'GET' && reqPath === '/ping') {
+      sendJson(res, 200, { ok: true, uptime: Math.round(process.uptime()) });
+      return;
+    }
+
+    if (req.method === 'GET' && reqPath === '/api/events') {
+      if (SECRET) {
+        const auth = (req.headers['authorization'] || '').trim();
+        const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : auth;
+        if (!safeEqual(token, SECRET)) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+      }
+      const q = new URL(req.url, 'http://localhost').searchParams;
+      const limit = Number(q.get('limit') || 100);
+      const format = (q.get('format') || 'json').toLowerCase();
+      const rows = await getRecentEvents(limit);
+      if (format === 'csv') {
+        const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = 'event_id,category,severity,verified,title,details,lat,lon,created_at';
+        const lines = rows.map(r => [r.event_id, r.category, r.severity, r.verified, r.title, r.details, r.lat, r.lon, new Date(r.created_at).toISOString()].map(esc).join(','));
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' });
+        res.end([header, ...lines].join('\n'));
+        return;
+      }
+      sendJson(res, 200, { count: rows.length, events: rows });
       return;
     }
 
@@ -281,19 +314,79 @@ async function handleMacroWebhook(client, data) {
 
 async function dispatchNewAlerts(client, alerts) {
   if (!Array.isArray(alerts) || alerts.length === 0) return;
-  const saved = await getFinanceSnapshot('alerts:sent').catch(() => null);
-  const seenList = Array.isArray(saved?.keys) ? saved.keys : [];
-  const seenSet = new Set(seenList);
-
-  const fresh = alerts.filter(a => a?.key && a?.text && !seenSet.has(a.key));
-  if (fresh.length === 0) return;
-
-  const alertChannel = await client.channels.fetch(CHANNELS.ALERTS);
+  const alertChannel = await client.channels.fetch(CHANNELS.ALERTS).catch(() => null);
   if (!alertChannel) return;
 
-  await alertChannel.send({ embeds: [buildAlertEmbed(fresh)] });
-  const updated = [...seenList, ...fresh.map(a => a.key)].slice(-100);
-  await saveFinanceSnapshot('alerts:sent', { keys: updated }).catch(() => {});
+  const logsDir = path.join(__dirname, '..', 'logs');
+  const jsonlPath = path.join(logsDir, 'events.jsonl');
+
+  for (const a of alerts) {
+    if (!a?.key || !a?.text) continue;
+    const eventId = a.eventId || a.key;
+    const snapKey = `alert_evt:${eventId}`;
+    const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+    if (saved?.key === a.key) continue;
+
+    let aiSummary = saved?.aiSummary || null;
+    if (!aiSummary && (a.severity || 2) >= 2 && process.env.GEMINI_API_KEY) {
+      try {
+        const prompt =
+          `Sự kiện vừa ghi nhận: ${a.title || a.text}\n` +
+          `Hãy tóm tắt ngắn gọn đúng 2-3 dòng bằng tiếng Việt: (1) Chuyện gì vừa xảy ra? (2) Tác động ngắn hạn là gì? (3) Cần chú ý gì tiếp theo?`;
+        aiSummary = await ai.askAI('system:alert', prompt, {
+          systemInstruction: 'Bạn là chuyên gia phân tích OSINT & thiên tai của HUMANITY-WATCH. Trả lời cực kỳ súc tích, không lan man.',
+        });
+      } catch (e) {
+        console.error('[Alert AI] Lỗi tóm tắt:', e.message);
+      }
+    }
+    if (aiSummary) a.aiSummary = aiSummary;
+
+    const embed = buildAlertEmbed([a], { mapUrl: a.mapUrl, aiSummary });
+    let messageId = saved?.messageId || null;
+    let edited = false;
+
+    if (messageId && alertChannel.messages?.fetch) {
+      try {
+        const existing = await alertChannel.messages.fetch(messageId);
+        if (existing) {
+          await existing.edit({ embeds: [embed] });
+          edited = true;
+        }
+      } catch (_) {}
+    }
+
+    if (!edited) {
+      const sent = await alertChannel.send({ embeds: [embed] });
+      messageId = sent?.id || messageId;
+    }
+
+    await saveFinanceSnapshot(snapKey, { key: a.key, messageId, aiSummary }).catch(() => {});
+    await logEvent({
+      eventId,
+      category: a.category || 'general',
+      severity: a.severity || 2,
+      verified: a.verified || null,
+      title: a.title || a.text.slice(0, 120),
+      details: a.text,
+      lat: a.lat ?? null,
+      lon: a.lon ?? null,
+    }).catch(() => {});
+
+    try {
+      if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+      fs.appendFileSync(jsonlPath, JSON.stringify({
+        ts: new Date().toISOString(),
+        eventId,
+        category: a.category || 'general',
+        severity: a.severity || 2,
+        verified: a.verified || null,
+        title: a.title || null,
+        lat: a.lat ?? null,
+        lon: a.lon ?? null,
+      }) + '\n');
+    } catch (_) {}
+  }
 }
 
 async function handleIntelWebhook(client, data) {

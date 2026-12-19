@@ -66,31 +66,86 @@ async function fetchVIX() {
 }
 
 async function fetchUSGS() {
-  try {
-    const res = await http.get('https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&minmagnitude=6.0&limit=10');
-    const features = res.data?.features || [];
-    const now = Date.now();
-    const count24h = features.filter(f => (f.properties?.time || 0) >= now - 86400000).length;
-    const count7d = features.filter(f => (f.properties?.time || 0) >= now - 7 * 86400000).length;
-    const first = features[0];
-    const props = first?.properties;
-    const depthKm = first?.geometry?.coordinates?.[2];
-    return {
-      count24h,
-      count7d,
-      latest: props ? {
-        mag: Number(props.mag).toFixed(1),
-        place: props.place || 'Unknown',
-        timeText: props.time ? formatDateTime(props.time) : null,
-        depthKm: typeof depthKm === 'number' ? Math.round(depthKm) : null,
-        tsunami: Boolean(props.tsunami),
-        url: props.url || null,
-      } : null,
-    };
-  } catch (e) {
-    console.error('⚠️ Lỗi lấy USGS:', e.message);
+  const [usgsRes, emscRes] = await Promise.allSettled([
+    http.get('https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&minmagnitude=5.5&limit=15'),
+    http.get('https://www.seismicportal.eu/fdsnws/event/1/query?format=json&minmagnitude=5.5&limit=15'),
+  ]);
+
+  const usgsList = usgsRes.status === 'fulfilled'
+    ? (usgsRes.value.data?.features || []).map(f => ({
+      id: `usgs:${f.id || f.properties?.code || ''}`,
+      source: 'USGS',
+      mag: Number(f.properties?.mag),
+      place: f.properties?.place || 'Unknown',
+      timeMs: Number(f.properties?.time || 0),
+      lat: typeof f.geometry?.coordinates?.[1] === 'number' ? f.geometry.coordinates[1] : null,
+      lon: typeof f.geometry?.coordinates?.[0] === 'number' ? f.geometry.coordinates[0] : null,
+      depthKm: typeof f.geometry?.coordinates?.[2] === 'number' ? Math.round(f.geometry.coordinates[2]) : null,
+      tsunami: Boolean(f.properties?.tsunami),
+      url: f.properties?.url || null,
+    }))
+    : [];
+
+  const emscList = emscRes.status === 'fulfilled'
+    ? (emscRes.value.data?.features || []).map(f => {
+      const p = f.properties || {};
+      const tMs = p.time ? new Date(p.time).getTime() : 0;
+      return {
+        id: `emsc:${p.unid || f.id || ''}`,
+        source: 'EMSC',
+        mag: Number(p.mag),
+        place: p.flynn_region || 'Unknown',
+        timeMs: isNaN(tMs) ? 0 : tMs,
+        lat: typeof p.lat === 'number' ? p.lat : (typeof f.geometry?.coordinates?.[1] === 'number' ? f.geometry.coordinates[1] : null),
+        lon: typeof p.lon === 'number' ? p.lon : (typeof f.geometry?.coordinates?.[0] === 'number' ? f.geometry.coordinates[0] : null),
+        depthKm: typeof p.depth === 'number' ? Math.round(p.depth) : null,
+        tsunami: false,
+        url: p.unid ? `https://www.seismicportal.eu/eventdetails.html?unid=${p.unid}` : null,
+      };
+    })
+    : [];
+
+  const primary = usgsList.length > 0 ? usgsList : emscList;
+  const secondary = usgsList.length > 0 ? emscList : [];
+  if (primary.length === 0) {
+    console.error('⚠️ Lỗi lấy cả USGS và EMSC');
     return null;
   }
+
+  const major = primary.filter(e => e.mag >= 6.0);
+  const now = Date.now();
+  const count24h = major.filter(e => e.timeMs >= now - 86400000).length;
+  const count7d = major.filter(e => e.timeMs >= now - 7 * 86400000).length;
+  const first = major[0] || primary[0];
+
+  const isMatch = (a, b) => (
+    a.timeMs && b.timeMs &&
+    Math.abs(a.timeMs - b.timeMs) <= 30 * 60 * 1000 &&
+    typeof a.lat === 'number' && typeof b.lat === 'number' &&
+    Math.abs(a.lat - b.lat) <= 2.0 && Math.abs(a.lon - b.lon) <= 2.0
+  );
+  const matched = first && secondary.find(s => isMatch(first, s));
+  const sources = matched ? [first.source, matched.source] : [first.source];
+
+  return {
+    count24h,
+    count7d,
+    fallbackUsed: usgsList.length === 0,
+    latest: first ? {
+      eventId: first.id,
+      mag: first.mag.toFixed(1),
+      place: first.place,
+      timeMs: first.timeMs || null,
+      timeText: first.timeMs ? formatDateTime(first.timeMs) : null,
+      lat: first.lat,
+      lon: first.lon,
+      depthKm: first.depthKm,
+      tsunami: first.tsunami,
+      url: first.url,
+      verified: Boolean(matched),
+      sources,
+    } : null,
+  };
 }
 
 async function fetchNOAAKp() {
@@ -110,18 +165,34 @@ async function fetchISS() {
   try {
     const res = await http.get('https://api.wheretheiss.at/v1/satellites/25544');
     const d = res.data;
-    if (typeof d?.latitude !== 'number') return null;
-    return {
-      lat: d.latitude,
-      lon: d.longitude,
-      alt: Number(d.altitude || 420),
-      vel: Number(d.velocity || 27600),
-      visibility: d.visibility === 'daylight' ? 'Ban ngày ☀️' : 'Vùng tối 🌑',
-    };
+    if (typeof d?.latitude === 'number') {
+      return {
+        lat: d.latitude,
+        lon: d.longitude,
+        alt: Number(d.altitude || 420),
+        vel: Number(d.velocity || 27600),
+        visibility: d.visibility === 'daylight' ? 'Ban ngày ☀️' : 'Vùng tối 🌑',
+      };
+    }
   } catch (e) {
-    console.error('⚠️ Lỗi lấy ISS:', e.message);
-    return null;
+    console.error('⚠️ Lỗi lấy ISS (wheretheiss.at):', e.message);
   }
+  try {
+    const res = await http.get('http://api.open-notify.org/iss-now.json');
+    const pos = res.data?.iss_position;
+    if (pos?.latitude && pos?.longitude) {
+      return {
+        lat: Number(pos.latitude),
+        lon: Number(pos.longitude),
+        alt: 420,
+        vel: 27600,
+        visibility: 'Fallback Open-Notify',
+      };
+    }
+  } catch (e2) {
+    console.error('⚠️ Lỗi lấy ISS fallback (open-notify):', e2.message);
+  }
+  return null;
 }
 
 async function fetchE4B() {
@@ -132,7 +203,12 @@ async function fetchE4B() {
       .map(a => {
         const hex = String(a.hex || '').trim().toLowerCase();
         const flight = String(a.flight || '').trim();
-        return { hex, label: flight || hex };
+        return {
+          hex,
+          label: flight || hex,
+          lat: typeof a.lat === 'number' ? a.lat : null,
+          lon: typeof a.lon === 'number' ? a.lon : null,
+        };
       })
       .filter(a => a.label);
     return { count: ac.length, callsigns: aircraft.map(a => a.label), aircraft };

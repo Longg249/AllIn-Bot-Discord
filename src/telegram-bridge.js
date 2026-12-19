@@ -121,26 +121,54 @@ async function sendTelegramAlerts(alerts) {
   const { token, chatId, threadId } = getTelegramConfig('alerts');
   if (!token || !chatId || !Array.isArray(alerts) || alerts.length === 0) return;
 
-  const saved = await getFinanceSnapshot(`tg:alerts_sent:${chatId}:${threadId || 0}`).catch(() => null);
-  const seenList = Array.isArray(saved?.keys) ? saved.keys : [];
-  const seenSet = new Set(seenList);
+  for (const a of alerts) {
+    if (!a?.key || !a?.text) continue;
+    const eventId = a.eventId || a.key;
+    const snapKey = `tg:alert_evt:${eventId}:${chatId}:${threadId || 0}`;
+    const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+    if (saved?.key === a.key) continue;
 
-  const fresh = alerts.filter(a => a?.key && a?.text && !seenSet.has(a.key));
-  if (fresh.length === 0) return;
+    const sevTitle = (a.severity || 2) >= 3 ? '🚨 <b>CẢNH BÁO CRITICAL</b>' : (a.severity === 2 ? '⚠️ <b>CẢNH BÁO WARNING</b>' : 'ℹ️ <b>CẬP NHẬT</b>');
+    const parts = [
+      `${sevTitle} (${formatDateTime()})`,
+      discordToTelegramHtml(a.text),
+    ];
+    if (a.aiSummary) parts.push(`🤖 <b>AI Tóm tắt bối cảnh:</b>\n${discordToTelegramHtml(a.aiSummary)}`);
+    if (a.mapUrl) parts.push(`🗺️ <a href="${a.mapUrl.replace(/"/g, '&quot;')}">Xem bản đồ tĩnh vị trí</a>`);
+    const html = parts.join('\n\n').slice(0, 4050);
 
-  const header = `🚨 <b>CẢNH BÁO KHẨN CẤP (${formatDateTime()})</b>\n\n`;
-  const body = fresh.map(a => `• ${discordToTelegramHtml(a.text)}`).join('\n\n');
-  const payload = {
-    chat_id: chatId,
-    text: (header + body).slice(0, 4050),
-    parse_mode: 'HTML',
-    disable_web_page_preview: true,
-  };
-  if (threadId) payload.message_thread_id = threadId;
-  await callTelegram(token, 'sendMessage', payload);
+    let messageId = saved?.messageId || null;
+    let edited = false;
+    if (messageId) {
+      try {
+        await callTelegram(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: messageId,
+          text: html,
+          parse_mode: 'HTML',
+          disable_web_page_preview: !a.mapUrl,
+        });
+        edited = true;
+      } catch (e) {
+        const desc = String(e.response?.data?.description || e.message || '');
+        if (desc.includes('message is not modified')) edited = true;
+      }
+    }
 
-  const updated = [...seenList, ...fresh.map(a => a.key)].slice(-100);
-  await saveFinanceSnapshot(`tg:alerts_sent:${chatId}:${threadId || 0}`, { keys: updated }).catch(() => {});
+    if (!edited) {
+      const payload = {
+        chat_id: chatId,
+        text: html,
+        parse_mode: 'HTML',
+        disable_web_page_preview: !a.mapUrl,
+      };
+      if (threadId) payload.message_thread_id = threadId;
+      const sent = await callTelegram(token, 'sendMessage', payload).catch(() => null);
+      messageId = sent?.message_id || messageId;
+    }
+
+    await saveFinanceSnapshot(snapKey, { key: a.key, messageId }).catch(() => {});
+  }
 }
 
 async function syncEmbedsToTelegram(slotKey, embeds) {
