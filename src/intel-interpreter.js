@@ -171,6 +171,17 @@ function scoreIndicators(data) {
   return { score, level, color, impact, signals };
 }
 
+function getStatusActionButtons(lang = getLang()) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('intel_lang_toggle')
+        .setLabel(lang === 'en' ? '🌐 Ngôn ngữ: English → Tiếng Việt' : '🌐 Language: Tiếng Việt → English')
+        .setStyle(ButtonStyle.Primary),
+    ),
+  ];
+}
+
 function getActionButtons(scope = 'summary', lang = getLang()) {
   return [
     new ActionRowBuilder().addComponents(
@@ -878,15 +889,17 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
   const errCount = raw ? apiChecks.filter(([, fn]) => fn() === false).length : 0;
   const color = errCount > 3 ? 0xf1c40f : 0x2ecc71;
 
+  const langLabel = getLang() === 'en' ? 'English (`en`)' : 'Tiếng Việt (`vi`)';
   return new EmbedBuilder()
     .setColor(color)
-    .setTitle('📡 TRẠNG THÁI API & HỆ THỐNG (#bot-status)')
+    .setTitle('📡 TRẠNG THÁI API & CÀI ĐẶT (#bot-status)')
     .setDescription([
+      `🌐 **Ngôn ngữ / Language:** ${langLabel} · *(Đổi bằng \`/lang\` hoặc nút bên dưới)*`,
       `🔑 **API Keys:** ${keyLine}`,
       `📦 **Kênh Dữ Liệu:**\n${bucketLines.join(' · ')}`,
       `🛰️ **API OSINT & Vĩ Mô** ${raw ? `(\`🟢 ${okCount}\` · \`🔴 ${errCount}\`)` : ''}:\n${apiLine}`,
     ].join('\n\n'))
-    .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+    .setFooter({ text: `HUMANITY-WATCH • ${t('Cập nhật', 'Updated')} ${formatDateTime()}` })
     .setTimestamp();
 }
 
@@ -916,6 +929,7 @@ module.exports = {
   getGlossaryText,
   scoreIndicators,
   getActionButtons,
+  getStatusActionButtons,
   buildAiSummaryPrompt,
   buildMacroEmbed,
   buildIntelEmbed,

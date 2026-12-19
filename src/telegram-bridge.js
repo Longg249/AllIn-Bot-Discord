@@ -88,7 +88,11 @@ async function upsertTelegramSlot(slotKey, htmlText, slotGroup = null, aiScope =
       { text: lang === 'en' ? '🤖 AI Summary' : '🤖 AI Tóm tắt tác động', callback_data: `tg_ai:${scope}` },
       { text: lang === 'en' ? '🌐 Tiếng Việt' : '🌐 English', callback_data: `tg_lang:${scope}` },
     ]],
-  } : undefined;
+  } : (slotGroup === 'bot_status' ? {
+    inline_keyboard: [[
+      { text: lang === 'en' ? '🌐 Ngôn ngữ: English → Tiếng Việt' : '🌐 Language: Tiếng Việt → English', callback_data: 'tg_lang:bot_status' },
+    ]],
+  } : undefined);
   const body = {
     chat_id: chatId,
     text: htmlText,
@@ -234,6 +238,12 @@ function startTelegramCallbackListener(dataStore) {
 
   console.log('[Telegram] Callback & Chat AI listener started.');
   const chatTopicId = Number(process.env.TG_TOPIC_CHAT || 73);
+  callTelegram(token, 'setMyCommands', {
+    commands: [
+      { command: 'ask', description: 'Hỏi đáp AI / Ask AI with live data' },
+      { command: 'lang', description: 'Đổi ngôn ngữ / Switch language (vi | en)' },
+    ],
+  }).catch(() => {});
 
   const poll = async () => {
     while (!stopped) {
@@ -251,6 +261,21 @@ function startTelegramCallbackListener(dataStore) {
             const mChatId = msgIn.chat.id;
             const mThreadId = msgIn.message_thread_id;
             const rawText = String(msgIn.text).trim();
+            const langMatch = rawText.match(/^\/lang(?:@\w+)?(?:\s+(vi|en))?$/i);
+            if (langMatch) {
+              const targetLang = langMatch[1] ? langMatch[1].toLowerCase() : (getLang() === 'en' ? 'vi' : 'en');
+              const next = await setLang(targetLang);
+              const replyTxt = next === 'en'
+                ? '🌐 Language switched to <b>English (en)</b>. Next updates & AI replies will use English.'
+                : '🌐 Đã chuyển ngôn ngữ sang <b>Tiếng Việt (vi)</b>. Các bản cập nhật & trả lời AI tiếp theo sẽ dùng Tiếng Việt.';
+              await callTelegram(token, 'sendMessage', {
+                chat_id: mChatId,
+                ...(mThreadId ? { message_thread_id: mThreadId } : {}),
+                text: replyTxt,
+                parse_mode: 'HTML',
+              }).catch(() => {});
+              continue;
+            }
             const isAskCmd = /^\/ask(@\w+)?\s+/i.test(rawText);
             const isChatTopic = chatTopicId && Number(mThreadId) === chatTopicId;
             if ((isChatTopic && !rawText.startsWith('/')) || isAskCmd) {

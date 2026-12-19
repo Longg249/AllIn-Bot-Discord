@@ -7,7 +7,7 @@ const githubNotifier = require('./github-notifier');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
-const { getActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
+const { getActionButtons, getStatusActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
 const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram } = require('./telegram-bridge');
 const ai = require('./ai');
 
@@ -418,6 +418,7 @@ async function handleIntelWebhook(client, data) {
   await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'bot_status_apis', {
     content: '',
     embeds: [statusEmbed],
+    components: getStatusActionButtons(),
   }).catch(e => console.error('Bot status update error:', e.message));
   syncStatusToTelegram(statusEmbed).catch(() => {});
   if (raw?.osintFeed && CHANNELS.OSINT_FEED) {

@@ -71,7 +71,7 @@ const { autoConfigWebhook } = require('./src/github-config');
 const { CHANNELS, formatDateTime } = require('./src/config');
 const { initLang } = require('./src/i18n');
 const { printStartupDashboard } = require('./src/console-dashboard');
-const { buildApiStatusEmbed } = require('./src/intel-interpreter');
+const { buildApiStatusEmbed, getStatusActionButtons } = require('./src/intel-interpreter');
 const { upsertChannelMessage } = require('./src/webhook-server');
 const { startTelegramCallbackListener } = require('./src/telegram-bridge');
 const { pushAll } = require('./webhook-pusher');
@@ -173,6 +173,7 @@ client.once(Events.ClientReady, async c => {
           await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'bot_status_apis', {
             content: '',
             embeds: [buildApiStatusEmbed(dataStore)],
+            components: getStatusActionButtons(),
           });
         } catch (e) {
           console.error('Webhook status update failed:', e.message);
