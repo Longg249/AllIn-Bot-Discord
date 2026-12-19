@@ -865,8 +865,67 @@ async function fetchDEFCON() {
   }
 }
 
+async function fetchClimate() {
+  try {
+    const [co2Res, tempRes] = await Promise.allSettled([
+      http.get('https://global-warming.org/api/co2-api', { timeout: 8000 }),
+      http.get('https://global-warming.org/api/temperature-api', { timeout: 8000 }),
+    ]);
+    const co2 = co2Res.status === 'fulfilled' ? co2Res.value.data?.co2?.slice(-1)[0] : null;
+    const temp = tempRes.status === 'fulfilled' ? tempRes.value.data?.result?.slice(-1)[0] : null;
+    if (!co2 && !temp) return null;
+    return {
+      co2Ppm: co2?.cycle ? Number(co2.cycle).toFixed(2) : null,
+      co2Date: co2 ? `${co2.day}/${co2.month}/${co2.year}` : null,
+      tempAnomaly: temp?.station ? Number(temp.station).toFixed(2) : (temp?.land ? Number(temp.land).toFixed(2) : null),
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy Climate (global-warming):', e.message);
+    return null;
+  }
+}
+
+async function fetchUNHCR() {
+  try {
+    const year = new Date().getUTCFullYear() - 1;
+    const res = await http.get(`https://api.unhcr.org/population/v1/population/?limit=1&year=${year}`, { timeout: 8000 });
+    const item = res.data?.items?.[0];
+    if (!item) return null;
+    return {
+      year: item.year || year,
+      refugeesM: (Number(item.refugees || 0) / 1e6).toFixed(2),
+      idpsM: (Number(item.idps || 0) / 1e6).toFixed(2),
+      asylumM: (Number(item.asylum_seekers || 0) / 1e6).toFixed(2),
+      statelessM: (Number(item.stateless || 0) / 1e6).toFixed(2),
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy UNHCR:', e.message);
+    return null;
+  }
+}
+
+async function fetchWHO() {
+  try {
+    const res = await http.get('https://www.who.int/api/news/diseaseoutbreaknews?sf_culture=en', { timeout: 8000 });
+    const list = Array.isArray(res.data?.value) ? res.data.value : [];
+    const sorted = list
+      .filter(v => v?.Title && v?.PublicationDate)
+      .sort((a, b) => new Date(b.PublicationDate) - new Date(a.PublicationDate));
+    const latest = sorted[0];
+    if (!latest) return null;
+    return {
+      title: String(latest.Title).trim(),
+      timeMs: new Date(latest.PublicationDate).getTime() || null,
+      url: latest.UrlName ? `https://www.who.int/emergencies/disease-outbreak-news/item/${latest.UrlName}` : null,
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy WHO DONs:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon, climate, unhcr, who] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -886,6 +945,9 @@ async function collectMacroAndIntel() {
     fetchOpenSky(),
     fetchSocialOSINT(),
     fetchDEFCON(),
+    fetchClimate(),
+    fetchUNHCR(),
+    fetchWHO(),
   ]);
 
   const raw = {
@@ -910,6 +972,9 @@ async function collectMacroAndIntel() {
     opensky,
     osintFeed,
     defcon,
+    climate,
+    unhcr,
+    who,
   };
 
   const assessment = scoreIndicators(raw);
@@ -945,5 +1010,8 @@ module.exports = {
   fetchAIWatch,
   fetchSocialOSINT,
   fetchDEFCON,
+  fetchClimate,
+  fetchUNHCR,
+  fetchWHO,
   collectMacroAndIntel,
 };

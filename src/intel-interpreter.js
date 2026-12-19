@@ -437,6 +437,25 @@ function buildIntelEmbeds(data, assessment) {
   if (nuc) {
     popLines.push(`• **Kho hạt nhân (${nuc.source}):** \`${nuc.total}\` đầu đạn (\`${nuc.deployed}\` triển khai · \`${nuc.highAlert}\` báo động cao)\n> ${nuc.breakdown}`);
   }
+  if (data.climate) {
+    const c = data.climate;
+    const parts = [
+      c.co2Ppm ? `CO₂ \`${c.co2Ppm} ppm\`` : null,
+      c.tempAnomaly ? `Nhiệt độ \`+${c.tempAnomaly}°C\`` : null,
+      c.co2Date ? `*(${c.co2Date})*` : null,
+    ].filter(Boolean).join(' · ');
+    popLines.push(`• **Khí hậu (NOAA/NASA):** ${parts}`);
+  }
+  if (data.unhcr) {
+    const u = data.unhcr;
+    popLines.push(`• **Tị nạn & Di dời (UNHCR ${u.year}):** \`${u.refugeesM}M\` tị nạn · \`${u.idpsM}M\` di dời nội địa · \`${u.asylumM}M\` xin tị nạn`);
+  }
+  if (data.who) {
+    const w = data.who;
+    const titleTxt = w.url ? `[${w.title}](${w.url})` : `*${w.title}*`;
+    const ts = w.timeMs ? ` (<t:${Math.floor(w.timeMs / 1000)}:R>)` : '';
+    popLines.push(`• **Dịch bệnh WHO (DONs):** ${titleTxt}${ts}`);
+  }
   const makeEmbed = (title, bodyLines) => {
     let desc = bodyLines.join('\n\n') || '*Chưa có dữ liệu*';
     if (desc.length > 4096) {
@@ -771,6 +790,9 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     ['FIRMS', () => (process.env.FIRMS_MAP_KEY ? Boolean(raw?.firms) : null)],
     ['SocialOSINT', () => Boolean(raw?.osintFeed)],
     ['DEFCON', () => Boolean(raw?.defcon)],
+    ['Climate', () => Boolean(raw?.climate)],
+    ['UNHCR', () => Boolean(raw?.unhcr)],
+    ['WHO', () => Boolean(raw?.who)],
   ];
 
   const apiLine = raw
