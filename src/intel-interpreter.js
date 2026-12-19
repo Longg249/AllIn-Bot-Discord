@@ -415,7 +415,26 @@ function buildIntelEmbeds(data, assessment) {
       : data.kp.value >= 4
         ? 'Nhiễu từ nhẹ (`4.0–4.9`)'
         : 'Yên tĩnh (`<4`) — tín hiệu vệ tinh/GPS ổn định';
-    geoLines.push(`${kIcon} **[Bão từ NOAA](https://www.swpc.noaa.gov/):** \`Kp ${data.kp.value}\` — ${kState}`);
+    const scaleTxt = data.kp.scales
+      ? ` | NOAA \`R${data.kp.scales.r}·S${data.kp.scales.s}·G${data.kp.scales.g}\``
+      : '';
+    geoLines.push(`${kIcon} **[Bão từ NOAA](https://www.swpc.noaa.gov/):** \`Kp ${data.kp.value}\`${scaleTxt} — ${kState}`);
+  }
+  if (data.volcanoes) {
+    const v = data.volcanoes;
+    const vIcon = v.hasWarning ? '🔴' : v.count > 0 ? '🟠' : '🟢';
+    const vList = v.top.length > 0
+      ? `\n> ${v.top.map(x => `\`${x.name}\` (${x.alert} · ${x.color})`).join(' · ')}`
+      : '';
+    geoLines.push(`${vIcon} **[Núi lửa (USGS)](https://volcanoes.usgs.gov/):** \`${v.count}\` núi lửa đang báo động${vList}`);
+  }
+  if (data.neo) {
+    const n = data.neo;
+    const c = n.closest;
+    const detail = c
+      ? `Gần nhất: \`${c.name}\` (${c.distLd !== null ? `\`${c.distLd} LD\`` : 'N/A'} · \`${c.velKms} km/s\` · ${c.date})`
+      : 'Không có tiểu hành tinh gần';
+    geoLines.push(`☄️ **[Tiểu hành tinh (NASA JPL)](https://cneos.jpl.nasa.gov/ca/):** \`${n.count}\` vật thể (<0.05 AU)\n> ${detail}`);
   }
   if (data.iss) {
     geoLines.push(`🛸 **[Trạm ISS](https://www.astroviewer.net/iss/en/):** \`${data.iss.lat.toFixed(2)}°, ${data.iss.lon.toFixed(2)}°\` | Cao \`${Math.round(data.iss.alt)} km\` | \`${Math.round(data.iss.vel).toLocaleString()} km/h\` · ${data.iss.visibility}`);
@@ -426,6 +445,12 @@ function buildIntelEmbeds(data, assessment) {
   }
   if (data.firms) {
     geoLines.push(`🔥 **[Điểm nóng nhiệt (NASA FIRMS 24h)](https://firms.modaps.eosdis.nasa.gov/map/):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
+  }
+  if (data.vnAqi) {
+    const { hcm, hn } = data.vnAqi;
+    const maxAqi = Math.max(hcm.aqi, hn.aqi);
+    const aIcon = maxAqi >= 150 ? '🔴' : maxAqi >= 100 ? '🟡' : '🟢';
+    geoLines.push(`${aIcon} **[Không khí VN (Open-Meteo)](https://air-quality-api.open-meteo.com/):** TP.HCM \`AQI ${hcm.aqi}\` (PM2.5 \`${hcm.pm25}\`) · Hà Nội \`AQI ${hn.aqi}\` (PM2.5 \`${hn.pm25}\`)`);
   }
   sections.push(geoLines.join('\n\n'));
 
@@ -792,6 +817,9 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     ['Climate', () => Boolean(raw?.climate)],
     ['UNHCR', () => Boolean(raw?.unhcr)],
     ['WHO', () => Boolean(raw?.who)],
+    ['Volcanoes', () => Boolean(raw?.volcanoes)],
+    ['NEO', () => Boolean(raw?.neo)],
+    ['VN_AQI', () => Boolean(raw?.vnAqi)],
   ];
 
   const apiLine = raw

@@ -150,11 +150,24 @@ async function fetchUSGS() {
 
 async function fetchNOAAKp() {
   try {
-    const res = await http.get('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json');
-    const rows = Array.isArray(res.data) ? res.data : [];
+    const [kpRes, scalesRes] = await Promise.allSettled([
+      http.get('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'),
+      http.get('https://services.swpc.noaa.gov/products/noaa-scales.json'),
+    ]);
+    if (kpRes.status !== 'fulfilled') return null;
+    const rows = Array.isArray(kpRes.value.data) ? kpRes.value.data : [];
     const latest = rows[rows.length - 1];
     if (!latest || latest.Kp === undefined) return null;
-    return { value: Number(latest.Kp), timeTag: latest.time_tag };
+    const sc = scalesRes.status === 'fulfilled' ? scalesRes.value.data?.['0'] : null;
+    return {
+      value: Number(latest.Kp),
+      timeTag: latest.time_tag,
+      scales: sc ? {
+        r: Number(sc.R?.Scale ?? 0),
+        s: Number(sc.S?.Scale ?? 0),
+        g: Number(sc.G?.Scale ?? 0),
+      } : null,
+    };
   } catch (e) {
     console.error('⚠️ Lỗi lấy NOAA Kp:', e.message);
     return null;
@@ -924,8 +937,70 @@ async function fetchWHO() {
   }
 }
 
+async function fetchVolcanoes() {
+  try {
+    const res = await http.get('https://volcanoes.usgs.gov/hans-public/api/volcano/getElevatedVolcanoes', { timeout: 8000 });
+    const list = Array.isArray(res.data) ? res.data : [];
+    const top = list.slice(0, 3).map(v => ({
+      name: v.volcano_name || 'Unknown',
+      alert: v.alert_level || 'ADVISORY',
+      color: v.color_code || 'YELLOW',
+    }));
+    return {
+      count: list.length,
+      hasWarning: list.some(v => /WARNING/i.test(String(v.alert_level || ''))),
+      top,
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy USGS Volcanoes:', e.message);
+    return null;
+  }
+}
+
+async function fetchNEO() {
+  try {
+    const res = await http.get('https://ssd-api.jpl.nasa.gov/cad.api?dist-max=0.05&date-min=now&sort=date&limit=3', { timeout: 8000 });
+    const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+    const first = rows[0];
+    const distAu = first ? Number(first[4]) : null;
+    return {
+      count: Number(res.data?.count || rows.length),
+      closest: first ? {
+        name: String(first[0] || '').trim(),
+        date: String(first[3] || '').trim(),
+        distLd: typeof distAu === 'number' && !isNaN(distAu) ? Number((distAu * 389.17).toFixed(1)) : null,
+        velKms: first[7] ? Number(first[7]).toFixed(1) : null,
+      } : null,
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy NASA JPL NEO:', e.message);
+    return null;
+  }
+}
+
+async function fetchVNAirQuality() {
+  try {
+    const res = await http.get('https://air-quality-api.open-meteo.com/v1/air-quality?latitude=10.8231,21.0285&longitude=106.6297,105.8542&current=us_aqi,pm2_5', { timeout: 8000 });
+    const arr = Array.isArray(res.data) ? res.data : [];
+    if (arr.length < 2) return null;
+    return {
+      hcm: {
+        aqi: Math.round(Number(arr[0]?.current?.us_aqi ?? 0)),
+        pm25: Number(arr[0]?.current?.pm2_5 ?? 0).toFixed(1),
+      },
+      hn: {
+        aqi: Math.round(Number(arr[1]?.current?.us_aqi ?? 0)),
+        pm25: Number(arr[1]?.current?.pm2_5 ?? 0).toFixed(1),
+      },
+    };
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy Open-Meteo AQI:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon, climate, unhcr, who] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon, climate, unhcr, who, volcanoes, neo, vnAqi] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -948,6 +1023,9 @@ async function collectMacroAndIntel() {
     fetchClimate(),
     fetchUNHCR(),
     fetchWHO(),
+    fetchVolcanoes(),
+    fetchNEO(),
+    fetchVNAirQuality(),
   ]);
 
   const raw = {
@@ -975,6 +1053,9 @@ async function collectMacroAndIntel() {
     climate,
     unhcr,
     who,
+    volcanoes,
+    neo,
+    vnAqi,
   };
 
   const assessment = scoreIndicators(raw);
@@ -1013,5 +1094,8 @@ module.exports = {
   fetchClimate,
   fetchUNHCR,
   fetchWHO,
+  fetchVolcanoes,
+  fetchNEO,
+  fetchVNAirQuality,
   collectMacroAndIntel,
 };
