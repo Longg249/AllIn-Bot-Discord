@@ -18,6 +18,7 @@ function getTelegramConfig(slotGroup = 'default') {
     intel_geo: process.env.TG_CHAT_INTEL_GEO || process.env.TG_CHAT_INTEL,
     alerts: process.env.TG_CHAT_ALERTS,
     osint_feed: process.env.TG_CHAT_OSINT,
+    bot_status: process.env.TG_CHAT_STATUS,
   };
   const topicMap = {
     finance: process.env.TG_TOPIC_FINANCE,
@@ -27,6 +28,7 @@ function getTelegramConfig(slotGroup = 'default') {
     intel_geo: process.env.TG_TOPIC_INTEL_GEO || process.env.TG_TOPIC_INTEL,
     alerts: process.env.TG_TOPIC_ALERTS,
     osint_feed: process.env.TG_TOPIC_OSINT,
+    bot_status: process.env.TG_TOPIC_STATUS || '',
   };
   const chatId = (chatMap[slotGroup] || baseChatId || '').trim();
   const rawTopic = (topicMap[slotGroup] || '').trim();
@@ -200,6 +202,17 @@ async function syncFinanceToTelegram(content) {
   });
 }
 
+async function syncStatusToTelegram(statusEmbed) {
+  if (!statusEmbed) return;
+  const e = statusEmbed?.data || statusEmbed;
+  const title = e.title ? `<b>${escapeHtml(e.title)}</b>\n\n` : '';
+  const footer = e.footer?.text ? `\n\n<i>${escapeHtml(e.footer.text)}</i>` : '';
+  const html = `${title}${discordToTelegramHtml(e.description || '')}${footer}`;
+  await upsertTelegramSlot('bot_status', html, 'bot_status', 'summary', false).catch(err => {
+    console.error('Telegram bot_status error:', err.response?.data?.description || err.message);
+  });
+}
+
 function startTelegramCallbackListener(dataStore) {
   const { token } = getTelegramConfig();
   if (!token) return () => {};
@@ -219,18 +232,59 @@ function startTelegramCallbackListener(dataStore) {
     }
   };
 
-  console.log('[Telegram] Callback listener started.');
+  console.log('[Telegram] Callback & Chat AI listener started.');
+  const chatTopicId = Number(process.env.TG_TOPIC_CHAT || 73);
 
   const poll = async () => {
     while (!stopped) {
       try {
         const res = await tgHttp.get(`https://api.telegram.org/bot${token}/getUpdates`, {
-          params: { offset, timeout: 25, allowed_updates: JSON.stringify(['callback_query']) },
+          params: { offset, timeout: 25, allowed_updates: JSON.stringify(['callback_query', 'message']) },
           timeout: 32000,
         });
         const updates = Array.isArray(res.data?.result) ? res.data.result : [];
         for (const upd of updates) {
           offset = Math.max(offset, upd.update_id + 1);
+
+          const msgIn = upd.message;
+          if (msgIn?.text && !msgIn.from?.is_bot) {
+            const mChatId = msgIn.chat.id;
+            const mThreadId = msgIn.message_thread_id;
+            const rawText = String(msgIn.text).trim();
+            const isAskCmd = /^\/ask(@\w+)?\s+/i.test(rawText);
+            const isChatTopic = chatTopicId && Number(mThreadId) === chatTopicId;
+            if ((isChatTopic && !rawText.startsWith('/')) || isAskCmd) {
+              const question = isAskCmd ? rawText.replace(/^\/ask(@\w+)?\s+/i, '').trim() : rawText;
+              if (!question) continue;
+              const lang = getLang();
+              if (!process.env.GEMINI_API_KEY) {
+                await callTelegram(token, 'sendMessage', {
+                  chat_id: mChatId,
+                  ...(mThreadId ? { message_thread_id: mThreadId } : {}),
+                  text: '🤖 Chưa cấu hình GEMINI_API_KEY.',
+                }).catch(() => {});
+                continue;
+              }
+              try {
+                const snap = JSON.stringify(dataStore.getSnapshotSummary()).slice(0, 2500);
+                const sysInst = lang === 'en'
+                  ? `You are HUMANITY-WATCH AI assistant. Answer concisely in English using live snapshot context when relevant:\n${snap}`
+                  : `Bạn là trợ lý AI của HUMANITY-WATCH. Trả lời súc tích bằng tiếng Việt, tham chiếu dữ liệu live sau nếu liên quan:\n${snap}`;
+                const aiText = await ai.askAI(`tg:${msgIn.from?.id || mChatId}`, question, { systemInstruction: sysInst });
+                const base = { chat_id: mChatId, disable_web_page_preview: true };
+                if (mThreadId) base.message_thread_id = mThreadId;
+                try {
+                  await callTelegram(token, 'sendMessage', { ...base, text: discordToTelegramHtml(aiText), parse_mode: 'HTML' });
+                } catch (_) {
+                  await callTelegram(token, 'sendMessage', { ...base, text: String(aiText).slice(0, 4050) }).catch(() => {});
+                }
+              } catch (aiErr) {
+                console.error('[Telegram] Chat AI error:', aiErr.message);
+              }
+              continue;
+            }
+          }
+
           const cq = upd.callback_query;
           if (!cq?.data || !cq?.message?.chat?.id) continue;
 
@@ -301,5 +355,6 @@ module.exports = {
   sendTelegramAlerts,
   syncEmbedsToTelegram,
   syncFinanceToTelegram,
+  syncStatusToTelegram,
   startTelegramCallbackListener,
 };
